@@ -2,7 +2,8 @@
 
 | 位置 | 内容 | 什么时候看 |
 |---|---|---|
-| [STATUS.md](STATUS.md) | 当前状态：在哪、下一步、悬而未决，一屏以内，每次覆盖 | 每次开工第一件事 |
+| [STATUS.md](STATUS.md) | 当前状态：在哪、下一步、待决定的问题，一屏以内，每次覆盖。语言的待定项在 language-reference 各节末尾，已知限制在各设计文档 | 每次开工第一件事 |
+| [verification.md](verification.md) | 操作手册：构建和测试、命令行编译运行 .nyxel、更新快照、试用 VSCode 扩展、临时探针、写脚本时的坑 | 要构建、运行、更新快照时 |
 | [roadmap.md](roadmap.md) | 里程碑，每项可勾选 | 决定下一步做什么 |
 | [progress/](progress/) | 每个里程碑一个文件的开发日志，按日期追加 | 查历史、查某个坑的细节 |
 | [decisions/](decisions/) | ADR，一个决策一个文件；保持最新，被推翻的决定改写原文并在文末记修订（ADR-0028） | 想改设计之前先看为什么当初这么定 |
@@ -13,8 +14,8 @@
 
 - [language-reference.md](design/language-reference.md) 语言参考（草稿）：已定的语法和语义，随讨论补全
 - [architecture-overview.md](design/architecture-overview.md) 编译流水线、各组件职责与依赖方向
-- [semantic-analysis.md](design/semantic-analysis.md) 语义分析（Binder，M2）：符号、分几遍、名字查找、期望的类型、重载决议和对照测试、流分析、绑定树、第一条线的范围和实现状态
-- [lowering.md](design/lowering.md) 降级与后端（M2）：绑定树翻译成带 `#line` 的 C#、每种写法翻译成什么、Roslyn 编译和兜底的内部错误、`nyxel build` / `run`、程序和 C# 快照的测试
+- [semantic-analysis.md](design/semantic-analysis.md) 语义分析（Binder，M2）：符号、分几遍、名字查找、期望的类型、重载决议和对照测试、流分析、绑定树、第一条线的范围、实现状态和已知限制
+- [lowering.md](design/lowering.md) 降级与后端（M2）：绑定树翻译成带 `#line` 的 C#、每种写法翻译成什么、Roslyn 编译和兜底的内部错误、`nyxel build` / `run`、程序和 C# 快照的测试、已知限制
 - [syntax-tree.md](design/syntax-tree.md) Lexer、Parser 和语法树：无损的树、trivia 归属、行规则怎么实现、优先级和泛型歧义、错误恢复、测试与快照
 - [diagnostics.md](design/diagnostics.md) 诊断的格式和全部错误码（`NYX` 加四位数字）
 - [debug-mapping.md](design/debug-mapping.md) 生成的 C# 怎么用 `#line` 把断点、堆栈、诊断映射回 .nyxel：指令形式、生成规则、实测行为

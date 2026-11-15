@@ -67,7 +67,7 @@ let c = Math.Max(speed, 1)                  // Max(float, float)，C# 也是
 
 - 和 C# 选得不一样的只有一类：C# 里要给字面量写后缀才能选中的重载。也有一些 C# 报二义性的调用能编过了（上面的 `Math.Max(level, 1)`）。
 - 重载决议的对照测试（OverloadResolutionTests）分两组：没有分歧的调用和原样的 C# 比；字面量跟着实参的调用，和补上后缀的 C# 比。
-- design/semantic-analysis.md“调用 .NET 的成员”和 language-reference“数值字面量”写进这条规则；STATUS 的这一项悬而未决的问题定了。
+- design/semantic-analysis.md“调用 .NET 的成员”和 language-reference“数值字面量”写进这条规则；STATUS 里待决定的这一项定了。
 
 ## 修订记录
 

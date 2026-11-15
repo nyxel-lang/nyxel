@@ -24,7 +24,7 @@
 
 ## 后果
 
-- 正式商标检索（中国第 9 / 41 / 42 类，USPTO / EUIPO / WIPO）、域名注册、NuGet / npm / GitHub 占位要用户本人去做，记在 STATUS.md 的"悬而未决"里。
+- 正式商标检索（中国第 9 / 41 / 42 类，USPTO / EUIPO / WIPO）、域名注册、NuGet / npm / GitHub 占位要用户本人去做，记在 roadmap.md 的"公开仓库前"里。
 - `nyxelc` 是独立可执行文件还是 `nyxel build` 的别名，等有编译器时再定。
 
 ## 修订记录

@@ -111,7 +111,7 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
 - 异常堆栈指向 .nyxel 的行：`AnExceptionPointsAtTheNyxelLine`。
 - 命令行的 `build` / `run`：tests/Nyxel.Cli.Tests。
 
-## 已知的缺口
+## 已知限制
 
 - `for i in a...b` 在 `b` 是类型的最大值时会无限循环（C# 的 `<=` 加一溢出），以后改成先判断再加一。
 - `__nyxel_` 临时变量会出现在调试器的变量面板里（debug-mapping.md“在调试器里”）。

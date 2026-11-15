@@ -49,7 +49,7 @@
 
 ## 要占位的名字
 
-都要用户本人去做，进度记在 [STATUS.md](STATUS.md) 的“悬而未决”。
+都要用户本人去做，没做完的记在 [roadmap.md](roadmap.md) 的“公开仓库前”。
 
 - GitHub 组织 `nyxel-lang`：已创建（2026-10-05），仓库 `nyxel-lang/nyxel` 已公开。现在是单仓库；启动时设想过拆成 `nyxel-compiler`、`nyxel-runtime`、`nyxel-vscode`，暂时不拆。
 - NuGet：`Nyxel`，以及 `Nyxel.Compiler`、`Nyxel.Runtime`、`Nyxel.Host`、`Nyxel.Sdk`、`Nyxel.Cli`。2026-10-05 用户在 nuget.org 账号 `nyxel-lang` 下传了后五个的 0.0.1（本地 Release 构建的 M0 骨架）并设为 unlisted：ID 从上传起就归这个账号，unlist 只是不出现在搜索里，指定版本仍可下载；nuget.org 不能删包、版本号不能重用，所以 0.0.1 已经用掉。这几个包的 DLL / PDB 里带着本机构建路径（没有用户名），删不掉，不再处理；之后的包只从 CI 打。`Nyxel` 本身没有项目，另打了一个不含代码的 0.0.1 占位包（只有元数据和 README），用户同日上传并 unlist；六个 ID 都已在 nuget.org 的公开接口上查到 0.0.1。`Nyxel`将来是 dotnet tool 还是元包到时候再定。可选：发邮件给 account@nuget.org 申请 ID 前缀保留 `Nyxel.*`，审核通过后别人不能再传这个前缀的包，包旁边显示认证标记。

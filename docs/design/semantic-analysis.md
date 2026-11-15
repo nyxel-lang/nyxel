@@ -126,7 +126,7 @@ Symbol（Name、Kind、ContainingSymbol、Accessibility、Locations）
 
 ## 前几轮留下的检查放在哪一遍
 
-各 ADR 的“后果”里留给 M2 的检查，按要用到的信息分到各遍。完整的清单见 STATUS 的“下一步”和各 ADR。
+各 ADR 的“后果”里留给 M2 的检查，按要用到的信息分到各遍。完整的清单见各 ADR 的“后果”，还没做到的见本文“已知限制”。
 
 | 哪一遍 | 例子 |
 |---|---|
@@ -291,7 +291,9 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
   - `bool` 列出 `true`、`false`，`struct enum` / `class enum` 列全 case，就是覆盖了所有非 null 的值，之后的 `case _` 到不了。不带数据的 enum 列全 case 不算：还可能有不是任何 case 的值（`5 as Element`），后面的 `case _` 能到。引用类型的值照 C# 算可能是 null（C# 代码可能传进来），声明成不可空的也一样，所以 `class enum` 列全 case 后的 `case _` 能到。
   - 最后要覆盖所有值（NYX2091）：不带数据的 enum（不含 flags）每个不同的值都有 case，.NET 的别名算一个；`bool`、带数据的 enum 每个 case；其余（flags enum、数字、字符串、类）要 `case _` 或 `case not null`；`T?` 还要 `case null`。消息列出缺的 case。
 
-和设计不同、或者还没做到的：
+## 已知限制
+
+和设计不同、或者还没做到的，随实现逐条消失：
 
 - `match` 取数据时名字和数据项名是同一组、顺序却不同的警告（ADR-0024）：编译器还没有警告。
 - 比较和区间之间的覆盖关系不算（`case < 10` 之后的 `case 5` 不报到不了），见上面“覆盖”。

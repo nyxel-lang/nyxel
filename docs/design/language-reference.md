@@ -372,7 +372,7 @@ let (quotient, remainder) = Math.DivRem(17, 5)
   - 元组和有 `Deconstruct` 方法的类型（如字典的 `KeyValuePair`）都能解构。`for` 里也能解构，见“循环与区间”。
   - 变量名和元素名是同一组名字、顺序却不同时给警告：`Stats()` 返回 `(Total: int, Count: int)` 时，`let (count, total) = self.Stats()` 多半是写反了。
   - 解构里只写名字。
-- 待定：`match` 里的元组模式（`case (0, 0)`）；嵌套解构；解构时写类型；重写 .NET 里元组元素没有名字的成员。
+- 待定：`match` 里的元组模式（`case (0, 0)`）；嵌套解构；解构时写类型；重写 .NET 里元组元素没有名字的成员（M3）。
 
 ## 变量与字段（ADR-0006、ADR-0036、ADR-0042）
 
@@ -501,6 +501,7 @@ let d = Slime.Distance(a, b)        // 静态函数通过类型名调用
   self.weapon.Cooldown.Tick(dt)                // 错误：Cooldown 是属性，改的是副本；先存进 var，改完写回
   ```
 - 待定：ref 局部变量（C# 的 `ref var t = ref world.Get<Transform>(e)`）。
+- 待定：`var self` 函数里整个换掉 `self`（`self = 新值`）：没讨论过，现在按最严报错（NYX2028）。
 - 参数不能重新赋值，和 `let` 一样（ADR-0014），需要改就复制到局部变量：`let actual = amount - self.armor`。lambda 的参数同样。没有 `var` 参数。
 - 实例方法通过实例调用（`slime.TakeDamage(5)`），静态函数通过类型名调用（`Slime.Distance(a, b)`），不能互换。
 - 返回值必须写 `return`（ADR-0007）。
@@ -593,6 +594,7 @@ let dir = Vector3.FromAngle(radians = 0.5)
   ```
   - 被扩展的类型要是 struct（或有 `struct` 约束的 T）；class 的扩展写 `var self` 是编译错误。只写 `self` 的扩展方法不能改自己的字段。
   - C# 那边：`extension(ref Transform self)`。
+- 待定：extension 里的索引器（C# 15 已经支持，ADR-0029）。
 
 ## 函数类型与 lambda（ADR-0012）
 
@@ -665,6 +667,7 @@ static func Find<T>(items: List<T>, ...) -> T?   // 错误：T 可能是 int，�
 - 只往外出 T 的接口（`IEnumerable<T>`、`IReadOnlyList<T>`）是协变的：`IEnumerable<Slime>` 可以当 `IEnumerable<Enemy>` 用。只往里进 T 的接口（`IComparer<T>`）是逆变的：`IComparer<Enemy>` 可以当 `IComparer<Slime>` 用。既进又出的（`List<T>`）两个方向都不行。
 - 用 .NET 已经标好的接口和 `func(...)` 函数类型，规则同 C#：`let all: IEnumerable<Enemy> = slimes`、`let logSlime: func(Slime) = logAnyEnemy`。值类型不参与：`List<int>` 不能当 `IEnumerable<object>`。
 - Nyxel 自己声明的接口暂时不能标 `in` / `out`（写 `interface ISource<out T>` 是编译错误）。要让 `ISpawner<Slime>` 传给需要刷怪点的函数，把函数写成泛型：`func Fill<T: Enemy>(spawner: ISpawner<T>)`。
+- 待定：声明协变 / 逆变（ADR-0031）。
 
 ## 成员访问（ADR-0008）
 
@@ -849,6 +852,7 @@ class enum Condition {                  // 引用类型：堆上的对象，可�
   }
   ```
   在 Nyxel 里用法和 enum 一样，大小也一样。代价：C# 那边是 struct，不是 enum（C# 的 `switch` case 标签、`Enum.GetValues`、`(int)e`、编辑器和序列化器按 enum 处理都用不了）；`Element.Fire` 不是常量，不能当参数的默认值；不能写值，存档和与引擎对齐的值用普通 enum。
+- 待定：不带数据的 `struct enum` 当参数默认值（ADR-0029：C# 里 struct 参数的默认值只能是 `default`，至多全零的第一个 case 可以）。
 
 ### 带数据的 enum 在 C# 那边（ADR-0046）
 
@@ -1051,6 +1055,7 @@ let target = eval {
 - `eval` 只能写在要值的地方，单独当一条语句是编译错误。
 - 块的类型是所有 `give` 的值的共同类型，同 `if` 的各分支；有期望的类型（`let x: T = eval { }`）时按期望的类型。
 - 翻译成 C#：先声明一个变量，块翻译成 C# 的块，每个 `give` 是赋值加 `goto` 到块后面。不是 lambda，不分配。
+- 待定：不要值的 `eval` 当语句（ADR-0025 先不放开）。
 
 ## match（ADR-0009、ADR-0024、ADR-0048）
 
@@ -1105,6 +1110,7 @@ let scale = match self.size {
       case _ -> target.Attack()   // target 是 Enemy
   }
   ```
+- 待定：嵌套解构（`case Group(Circle(r), _)`）；enum 上的比较模式；元组模式、解构时写类型见“元组”。
 
 ## 空值（ADR-0009、ADR-0023、ADR-0041、ADR-0042）
 
@@ -1314,6 +1320,7 @@ func OnHit(self, other: Collider) {
 - `x is T` 得到 bool；`x is not T` 是否定。`is` 后面只能写类型或 enum case。
 - 被检查的是局部变量或参数时自动收窄（同空值收窄的规则，被 lambda 捕获的 `var` 不收窄），不另起变量名。
 - `x is 类型.Case` 判断是不是某个 enum case（ADR-0024）：`if self.state is SlimeState.Idle`、`hit is not Damage.Heal`。只判断，不取数据，也不收窄；要数据写 `match`。`==` / `!=` 的一边直接写 case 名（`state == SlimeState.Idle`、`Key.Escape != key`）是编译错误，诊断给出 `is`（ADR-0040、ADR-0045），enum 里的别名也算 case 名；两个 enum 值之间照常 `==`。
+- 待定：不准同名（ADR-0036）加上只收窄局部变量，会不会逼人改名：写 samples 时观察（ADR-0040 决策 4）。
 
 ## 类型转换（ADR-0014）
 
@@ -1428,7 +1435,7 @@ let level = await loading               // 之后再等结果
 - 等待函数（Nyxel.Runtime，`Nyxel` 命名空间）：
   - `Wait.Seconds(s)` 按游戏时间计，也就是宿主每帧传进来的时间，游戏暂停时不走。按真实时间计的版本和宿主接口一起定（M4）。
   - `Wait.NextFrame()`、`Wait.Frames(n)`、`Wait.Until(func() = 条件)`。没有 `Wait.While`，写 `Wait.Until(func() = not ...)`。
-- 待定：等一个事件触发（GDScript 的 `await signal`）。
+- 待定：等一个事件触发（GDScript 的 `await signal`）；ADR-0034“后果”里留给 M3 / M4 的协程细节。
 
 ### 同时等多个（ADR-0034）
 
@@ -1540,6 +1547,7 @@ interface IDamageable {
 - 默认用字段；实现接口的属性、对外只读对内可写、值需要计算时用属性。
 - C# 的 `init` 访问器（只能在创建时设置）用 `with` 设，见“创建时设置成员”（ADR-0027）；Nyxel 自己暂不能声明。
 - 没有 C# 14 的 `field` 关键字（ADR-0029）：访问器仍然要么都带体，要么都不带。setter 里要加检查，就写字段加计算属性（上例的 `hp` 和 `HP`）。
+- 待定：C# 里只有 `set` 的接口属性在 Nyxel 里没法实现（ADR-0044 决策 2）：M3 实现接口时真碰到再看。
 
 ### 索引器（ADR-0029）
 
