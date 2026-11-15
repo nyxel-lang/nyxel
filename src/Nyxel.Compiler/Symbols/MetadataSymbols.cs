@@ -44,6 +44,30 @@ internal sealed class SymbolTable
         return array;
     }
 
+    /// <summary>
+    /// <c>func(A, B) -&gt; R</c>: the .NET <c>Func&lt;A, B, R&gt;</c>, or <c>Action&lt;A, B&gt;</c> when it returns nothing
+    /// (ADR-0012). Null when .NET has none with that many parameters (more than 16).
+    /// </summary>
+    public NamedTypeSymbol? GetFunctionType(ImmutableArray<TypeSymbol> parameterTypes, TypeSymbol returnType)
+    {
+        var returnsValue = !returnType.IsVoid;
+        var arity = parameterTypes.Length + (returnsValue ? 1 : 0);
+        var name = (returnsValue ? "System.Func" : "System.Action") + (arity > 0 ? $"`{arity}" : "");
+        if (parameterTypes.Any(t => t.IsError) || returnType.IsError || GetWellKnownType(name) is not { } definition)
+        {
+            return null;
+        }
+        return arity == 0 ? definition : definition.Construct(returnsValue ? parameterTypes.Add(returnType) : parameterTypes);
+    }
+
+    /// <summary>Whether a type is one of .NET's <c>Func</c> and <c>Action</c> delegates, which Nyxel writes as <c>func(...)</c>.</summary>
+    public static bool IsFunctionType(TypeSymbol type) =>
+        type is NamedTypeSymbol { TypeKind: TypeKind.Delegate, Name: "Func" or "Action", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobal: true } };
+
+    /// <summary>The <c>Invoke</c> of a delegate type (a function type), which says its parameters and return type.</summary>
+    public static MethodSymbol? DelegateInvoke(TypeSymbol type) =>
+        type.TypeKind == TypeKind.Delegate ? type.GetMembers("Invoke").OfType<MethodSymbol>().FirstOrDefault(m => m.MethodKind == MethodKind.DelegateInvoke) : null;
+
     /// <summary><c>T?</c>; already nullable types, <c>null</c> itself and the error type stay as they are.</summary>
     public TypeSymbol GetNullableType(TypeSymbol underlying)
     {
@@ -142,7 +166,7 @@ internal sealed class SymbolTable
         }
         return member switch
         {
-            CodeAnalysis.IMethodSymbol { MethodKind: CodeAnalysis.MethodKind.Ordinary or CodeAnalysis.MethodKind.Constructor or CodeAnalysis.MethodKind.UserDefinedOperator or CodeAnalysis.MethodKind.Conversion } method =>
+            CodeAnalysis.IMethodSymbol { MethodKind: CodeAnalysis.MethodKind.Ordinary or CodeAnalysis.MethodKind.Constructor or CodeAnalysis.MethodKind.UserDefinedOperator or CodeAnalysis.MethodKind.Conversion or CodeAnalysis.MethodKind.DelegateInvoke } method =>
                 Wrap(method, () => Usable(new MetadataMethodSymbol(this, method))),
             CodeAnalysis.IFieldSymbol field => Wrap(field, () => Usable(new MetadataFieldSymbol(this, field))),
             CodeAnalysis.IPropertySymbol property => Wrap(property, () => Usable(new MetadataPropertySymbol(this, property))),
@@ -284,6 +308,7 @@ internal sealed class MetadataMethodSymbol(SymbolTable table, CodeAnalysis.IMeth
         CodeAnalysis.MethodKind.Constructor => MethodKind.Constructor,
         CodeAnalysis.MethodKind.UserDefinedOperator => MethodKind.Operator,
         CodeAnalysis.MethodKind.Conversion => MethodKind.Conversion,
+        CodeAnalysis.MethodKind.DelegateInvoke => MethodKind.DelegateInvoke,
         _ => MethodKind.Ordinary,
     };
 

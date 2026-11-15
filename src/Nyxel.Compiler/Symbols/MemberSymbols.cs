@@ -15,6 +15,12 @@ public enum MethodKind
 
     /// <summary>The <c>set</c> of a property.</summary>
     PropertySet,
+
+    /// <summary>A lambda, <c>func(e) = e.HP &gt; 0</c> (ADR-0012).</summary>
+    Lambda,
+
+    /// <summary>The <c>Invoke</c> of a function type: calling a value such as <c>pred(x)</c>.</summary>
+    DelegateInvoke,
 }
 
 public enum RefKind
@@ -173,6 +179,42 @@ public sealed class LocalSymbol : Symbol
 
     /// <summary>Where the name is declared.</summary>
     public SyntaxToken Identifier { get; }
+}
+
+/// <summary>
+/// A lambda (ADR-0012): a function without a name inside another one. Its parameter types come from the function type
+/// it is converted to, or from the lambda itself; so does its return type. Made by the binder each time it binds the
+/// lambda, since a lambda passed to an overloaded function is tried with each candidate's parameter types.
+/// </summary>
+public sealed class LambdaSymbol : MethodSymbol
+{
+    internal LambdaSymbol(NamedTypeSymbol containingType, LambdaExpressionSyntax syntax, bool isStatic)
+    {
+        ContainingType = containingType;
+        Syntax = syntax;
+        IsStatic = isStatic;
+    }
+
+    public LambdaExpressionSyntax Syntax { get; }
+
+    public override string Name => "lambda";
+
+    public override MethodKind MethodKind => MethodKind.Lambda;
+
+    public override NamedTypeSymbol ContainingType { get; }
+
+    public override Accessibility Accessibility => Accessibility.Private;
+
+    /// <summary>Whether the function around it has no <c>self</c>, so the lambda can't use it either.</summary>
+    public override bool IsStatic { get; }
+
+    public override TypeSymbol ReturnType => DeclaredReturnType;
+
+    internal TypeSymbol DeclaredReturnType { get; set; } = ErrorTypeSymbol.Instance;
+
+    public override ImmutableArray<ParameterSymbol> Parameters => DeclaredParameters;
+
+    internal ImmutableArray<ParameterSymbol> DeclaredParameters { get; set; } = [];
 }
 
 /// <summary>A member of a constructed type: the definition's member with the type arguments filled in.</summary>

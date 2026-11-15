@@ -42,18 +42,31 @@ internal static class BoundNodeExtensions
         BoundIsCase isCase => Of(isCase.Operand),
         BoundConditionalAccess conditional => Of(conditional.Receiver, conditional.Access),
         BoundCoalesce coalesce => Of(coalesce.Left, coalesce.Right, coalesce.Jump),
+        BoundLambda lambda => Of(lambda.Body),
+        BoundFunctionValue function => Of(function.Receiver),
         BoundBadExpression bad => bad.Children,
         _ => [],
     };
 
     private static IEnumerable<BoundNode?> Of(params BoundNode?[] nodes) => nodes;
 
-    public static IEnumerable<BoundNode> DescendantsAndSelf(this BoundNode node)
+    /// <summary>The node and everything under it, including the bodies of lambdas.</summary>
+    public static IEnumerable<BoundNode> DescendantsAndSelf(this BoundNode node) => node.DescendantsAndSelf(intoLambdas: true);
+
+    /// <summary>
+    /// The node and everything under it; without <paramref name="intoLambdas"/>, not the bodies of lambdas, whose
+    /// <c>return</c> leaves the lambda rather than the function around it.
+    /// </summary>
+    public static IEnumerable<BoundNode> DescendantsAndSelf(this BoundNode node, bool intoLambdas)
     {
         yield return node;
+        if (!intoLambdas && node is BoundLambda)
+        {
+            yield break;
+        }
         foreach (var child in node.GetChildren().OfType<BoundNode>())
         {
-            foreach (var descendant in child.DescendantsAndSelf())
+            foreach (var descendant in child.DescendantsAndSelf(intoLambdas))
             {
                 yield return descendant;
             }

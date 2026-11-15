@@ -77,6 +77,28 @@ public class ProgramTests
     }
 
     [Fact]
+    public void AnExceptionInALambdaPointsAtItsLine()
+    {
+        // The lambda's body is on lines of its own in the C#, with their own directives (debug-mapping.md, rule 2).
+        var path = Path.Combine(ProgramsDirectory, "LambdaCrash.nyxel");
+        var source = """
+            import System
+            class LambdaCrash {
+                static func Main() {
+                    let divide: func(int) -> int = func(n) {
+                        let zero = n - n
+                        return n / zero
+                    }
+                    Console.WriteLine(divide(1))
+                }
+            }
+            """;
+        var exception = Assert.Throws<DivideByZeroException>(() => Run(source, path));
+        Assert.Contains($"{path}:line 6", exception.StackTrace);
+        Assert.Contains($"{path}:line 8", exception.StackTrace);
+    }
+
+    [Fact]
     public void TheGeneratedCSharpMapsEachStatementToItsLine()
     {
         var path = Path.Combine(ProgramsDirectory, "Hello.nyxel");

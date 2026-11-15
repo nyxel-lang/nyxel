@@ -73,7 +73,7 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
   }
   ```
   - 两端只求一次值，同 Nyxel。
-  - 循环变量每次迭代是一个新的变量，以后有了 lambda，捕获它的闭包看到的是这一次的值。
+  - 循环变量每次迭代是一个新的变量，捕获它的 lambda 看到的是这一次的值。
   - 头部三段各占一行、各带指令（规则 2），每段都是自己的序列点。
   - 临时变量以 `__nyxel_` 开头。
 - **`for x in 集合`** 是 C# 的 `foreach`，头部同样分两行。
@@ -94,6 +94,19 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
   - Nyxel 的 `break` 出现在 switch 语句里时，C# 的 `break` 只会离开 switch，所以写成 `goto __nyxel_break1;`，标签放在循环后面（只在用到时写出来）；`?? break` 同样。`continue` 照写。
   - 模式：`case _` 是 `_`，`null`、`not null` 照写；常量照写，数字不带强制转换（`5` 对 `byte` 也行，C# 自己转换）；不带数据的 enum 的 case 是常量模式，别名是 `TileExtensions.Gate`；`struct enum` / `class enum` 的 case 是 case 类型的模式，取数据走 `Deconstruct`：`global::Game.Damage.Burn(var amount, _)`（ADR-0046，`struct enum` 是 C# 15 的 union 模式）；`case is T` 是类型模式，值本来就是 `T` 时写成 `not null`（值类型写成 `_`），因为 union 上的类型模式测的是 case 的类型；`or` 照写。
   - C# 会把被前面的分支覆盖了的分支报成错误（CS8510、CS8120），Binder 先报（NYX2092），只是比较、区间、`and`、别的 `not` 的覆盖关系 Binder 不算。所以这几种不写成 C# 的模式，而是 `var __nyxel_match1 when __nyxel_match1 is >= 3 and <= 9`：C# 不检查 `when` 里的东西。区间 `a..<b` 写成 `>= a and < b`。
+
+- **lambda**（ADR-0012，`Lowerer.Lambda`）：C# 的 lambda，参数写明类型，`(global::Game.Enemy e) =>`，C# 不用再推。lambda 体按规则 2 换到下一行、带自己的指令，断点能停在 lambda 里面：表达式体一行，映射到表达式；块体同函数体，大括号也映射。
+  ```csharp
+  list.RemoveAll((int x) =>
+  #line (28, 34) - (28, 43) 13 "..."
+      x % 3 == 0);
+  ```
+  - lambda 体由一个缩进深一层的 `CSharpWriter` 写出，整段并进 lambda 所在的那一行；这一行里有了别的指令，之后的隐藏行重新写 `#line hidden`。
+  - lambda 里的循环和 `switch` 从头算：`break` 不能离开 lambda。
+  - 插值字符串的洞里 C# 不认指令，lambda 写成一行、不带指令（Nyxel 的洞本来就不能跨行，ADR-0035）。
+  - 局部变量改名（`PlanLocalNames`）把 lambda 体当作内层的块，lambda 的参数名也算用过的名字。C# 8 起 lambda 的参数和局部变量可以和外面后声明的同名，这样处理只会多改名。
+- **函数类型**是 `global::System.Func<...>` / `Action<...>`；调用函数类型的值写成 `f.Invoke(x)`。
+- **函数名当值**写成 `new global::System.Func<int, int>(global::Game.C.Twice)`：C# 按委托类型选重载，选的和 Binder 一样。
 
 ## 后端
 
@@ -116,3 +129,4 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
 - `for i in a...b` 在 `b` 是类型的最大值时会无限循环（C# 的 `<=` 加一溢出），以后改成先判断再加一。
 - `__nyxel_` 临时变量会出现在调试器的变量面板里（debug-mapping.md“在调试器里”）。
 - 当值用的 `match` 写成一行 C# 的 switch 表达式，断点只能停在整条语句上，不能停在某个分支上。
+- 插值字符串的洞里的 lambda 没有自己的序列点，断点停在整条语句上。

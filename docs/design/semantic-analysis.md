@@ -98,6 +98,7 @@ Symbol（Name、Kind、ContainingSymbol、Accessibility、Locations）
 - 对照测试：同一个调用写成 C# 和 Nyxel，C# 那边用 Roslyn 的 `SemanticModel` 看它选中了哪个方法，Nyxel 那边看 Binder 选的，比较两边方法的 `GetDocumentationCommentId()` 和推出的类型实参。
 - 分步做：
   - 第一步（M2 的第一条线）：按名字和实参个数找候选，命名实参、可选参数、隐式转换（上面那些），按“更好的转换”选出一个。没有泛型推断。
+  - lambda 和函数名当实参（2026-11-14，见“实现状态”）：lambda 按每个候选的函数类型试绑定，C# 的“更好”规则比较。
   - 之后：泛型推断（包括 lambda：先从别的实参推出 `TSource`，再用它绑定 lambda 体、推返回类型）、扩展方法（经典的 `this` 静态方法和 C# 14 的 extension 块）、`params`、C# 定义的隐式转换。LINQ 要到这一步才能用。
 - 字面量实参跟着有类型的实参（ADR-0037），`Resolve` 分三步，每一步是一组“适用”的规则（`ArgumentRule`）加同一套“更好”的比较：
   1. `LiteralsFollow`：有类型的实参只认原样传进去，字面量放得进任何装得下它的数值类型（或者按默认类型装箱）。比较时字面量变成哪种数值类型都一样好、数值类型比装箱好，其余同 C#。选出唯一一个就用它（`Math.Max(speed, 0.5)` 是 `float` 的那个）。
@@ -196,8 +197,8 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - `Symbols/`：`Symbol` 和各种类型、成员；`SymbolTable` 包装 Roslyn 读出的元数据，管数组类型；源码符号在 `SourceSymbols.cs`；`SymbolDisplay` 用 Nyxel 的写法显示名字。
 - `Binding/`：`Declarer`（第 1 到 4 遍）、`ImportScope`、`MethodBinder`（第 5 遍，按语句、表达式、调用分文件）、`Conversions`、`FlowAnalysis`、绑定树的节点和打印。
 - `NyxelCompilation`：`Create`、`GetDiagnostics`、`EmitCSharp`、`Emit`。
-- 语义诊断 NYX2001 到 NYX2098（diagnostics.md“语义”）。
-- 测试：`BinderTests`、`SemanticErrorTests`、`NullSafetyTests`、`PropertyAndStructTests`、`EnumAndConstantTests`、`DataEnumTests`、`MatchTests`、`OverloadResolutionTests`（30 个调用和 Roslyn 对照）、`ProgramTests`。
+- 语义诊断 NYX2001 到 NYX2109（diagnostics.md“语义”）。
+- 测试：`BinderTests`、`SemanticErrorTests`、`NullSafetyTests`、`PropertyAndStructTests`、`EnumAndConstantTests`、`DataEnumTests`、`MatchTests`、`LambdaTests`、`OverloadResolutionTests`（30 个调用和 Roslyn 对照，`LambdaTests` 另有 16 个带 lambda 的）、`ProgramTests`。
 
 ### 空值和收窄（2026-11-06）
 
@@ -291,14 +292,36 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
   - `bool` 列出 `true`、`false`，`struct enum` / `class enum` 列全 case，就是覆盖了所有非 null 的值，之后的 `case _` 到不了。不带数据的 enum 列全 case 不算：还可能有不是任何 case 的值（`5 as Element`），后面的 `case _` 能到。引用类型的值照 C# 算可能是 null（C# 代码可能传进来），声明成不可空的也一样，所以 `class enum` 列全 case 后的 `case _` 能到。
   - 最后要覆盖所有值（NYX2091）：不带数据的 enum（不含 flags）每个不同的值都有 case，.NET 的别名算一个；`bool`、带数据的 enum 每个 case；其余（flags enum、数字、字符串、类）要 `case _` 或 `case not null`；`T?` 还要 `case null`。消息列出缺的 case。
 
+### lambda 和函数类型（2026-11-14，ADR-0012、ADR-0017、ADR-0042）
+
+- **函数类型**：`func(A, B) -> R` 就是 .NET 的 `Func<A, B, R>`，`func(A)` 是 `Action<A>`（`SymbolTable.GetFunctionType`）。没有另建一种类型符号：`Predicate<T>`、`Comparison<T>` 这类 C# 的委托同样是函数类型，规则同 C#：委托按名字区分，`func(int) -> bool` 不能当 `Predicate<int>` 用，lambda 两种都能转。消息里 `Func` / `Action` 显示成 `func(...)`（`SymbolDisplay`）。
+  - 读元数据时委托的 `Invoke` 也包装进来（`MethodKind.DelegateInvoke`），它给出函数类型的参数和返回类型（`SymbolTable.DelegateInvoke`）。
+- **lambda 的类型从外面来**（`MethodBinder.Lambdas.cs`）：
+  - 期望的类型是函数类型（或它的 `T?`）时按它的 `Invoke` 绑定（`BindLambdaAs`）：参数个数要一样（NYX2101），写了的参数类型、返回类型要和它的完全一样（NYX2102、NYX2103，同 C#），没写的取它的。
+  - 没有函数类型时，参数都写了类型的 lambda 有自己的类型（C# 的 natural type，`BindLambdaWithOwnType`）。返回类型照写；没写就先试绑定一遍推出来（`InferLambdaReturnType`：表达式体的类型；块里各 `return` 的值都能隐式转换成的那一个，有 `return null` 时取它的 `T?`；没有带值的 `return` 时没有返回值），再按它真正绑定，值转换成它。推不出报 NYX2104，参数没写类型报 NYX2100，期望的类型不是函数类型、参数又没写类型报 NYX2099。
+  - 函数体在函数的作用域栈上再压一层（`BindLambdaBody`）：看得见外面的局部变量和参数，名字不能和它们重（ADR-0036）。`FunctionFrame` 记着正在绑定的是函数还是 lambda、返回类型是什么，`return` 离开 lambda；`break` / `continue` 不能离开 lambda，`?? return` 只看 lambda 自己的语句。绑完恢复外面的流状态，lambda 里的收窄不带出来；外面在这一点的收窄在 lambda 里照样成立，这时只剩 `let` 和参数（不会变），被 lambda 用到的 `var` 本来就不收窄。
+  - 表达式体 `func(e) = 值`：函数类型有返回值时是 `return 值`，没有时是语句（不是调用的报 NYX2038）。块体有返回值时每条路径都要 `return`（NYX2105），`return` 和返回值对不上报 NYX2106、2107。
+  - struct 的函数里的 lambda 不能用 `self`（NYX2108，同 C# 的 CS1673）。
+- **当实参传给重载**（`MethodBinder.Calls.cs`）：
+  - `BindArguments` 先不绑定 lambda（`BoundUnboundLambda`），函数名也留成方法组（`BoundMethodGroup`）：`PendingArgument.IsFunction`。
+  - 是否适用：按这个参数的函数类型试绑定一遍 lambda（`LambdaFits`），没有错误才算，同 C#。`Take(func(s) = s.Length)` 在 `Func<string, int>` 和 `Func<int, int>` 之间只有前一个绑得过。
+  - 哪个更好：C# 规范的 better conversion from expression（`BetterLambdaConversion`）。lambda 推出的返回类型和函数类型的返回类型完全一样的更好；参数一样时，推出的类型转换得更好的那个更好，有返回值的比没有的好：`Act(func() = Math.Abs(1))` 选 `Func<int>`，不选 `Action`。
+  - 选定以后按那个参数的类型真正绑定 lambda。只有一个候选、又不适用时也按它真正绑定一遍，报出 lambda 自己的错（参数个数、函数体里的错），不笼统地报“没有合适的重载”。
+  - **试绑定**（`BinderContext.Trial`）：期间报的诊断只计数、不报出，看有没有错误。一次重载决议里，同一个 lambda 对同一个函数类型只试一次（`_lambdaFits`、`_lambdaReturns`，每次 `Resolve` 新开一份：外面的代码在这次决议里不变）。常量的值算出来就留下、诊断只报一次，所以 `ConstantEvaluator` 在试绑定里照样真的绑定（`BinderContext.NotTrial`）。
+  - 对照测试（`LambdaTests`）在测试里编译一个 C# 库，放上只有 lambda 的函数体或返回类型能区分的重载，和 Roslyn 的选择比较。
+- **调用函数类型的值**：`f(x)`、`self.onScore(points)` 经它的 `Invoke` 走一遍重载决议，绑定成接收者是这个值的 `BoundCall`。值是 `T?` 时要先检查（NYX2057）。`func(...)`（`SymbolTable.IsFunctionType`）的值带名字的实参报 NYX2110（ADR-0049），C# 声明的委托照 C#。
+- **函数名当值**（ADR-0017，`BindFunctionValue`）：期望的类型是函数类型时，`self.OnHit`、`Math.Abs` 选出参数接得住函数类型的参数、返回值能当函数类型的返回值（相同或引用转换）的那个重载（`FunctionValueTarget`），几个都行时选参数更接近的；没有报 NYX2109。不要函数类型的地方照旧报 NYX2012。当实参时同 lambda，只是不比较哪个更好。
+- **被 lambda 用到的 `var` 不收窄**（ADR-0042）：第一次问到时在函数体的语法树上找所有 lambda，记下它们用到、又不是自己声明的名字（`FindCapturedVars`；`x.name` 的 `name`、带名字的实参不算）。这些名字的 `var` 局部变量在整个函数里都不收窄（`Narrow`、`NarrowAfterAssignment` 跳过），报 NYX2057 / 2058 时说明是 lambda 用了它，建议先存进 `let`。按名字找，所以 lambda 看不见的块里同名的 `var` 也不收窄，只是保守。
+
 ## 已知限制
 
 和设计不同、或者还没做到的，随实现逐条消失：
 
 - `match` 取数据时名字和数据项名是同一组、顺序却不同的警告（ADR-0024）：编译器还没有警告。
 - 比较和区间之间的覆盖关系不算（`case < 10` 之后的 `case 5` 不报到不了），见上面“覆盖”。
-- 被 lambda 捕获的 `var` 不收窄（ADR-0042 决策 2）还没实现：Binder 还不支持 lambda，随“lambda 和泛型推断”一步做，做法见“流分析”。
-- 元数据的类型只看 public 的；嵌套类型、泛型方法、扩展方法、事件、`params` 的展开形式还不支持。
+- 元数据的类型只看 public 的；嵌套类型、泛型方法（所以 LINQ、`string.Join<T>` 还不能调）、扩展方法、事件、`params` 的展开形式还不支持。泛型推断和扩展方法是 lambda 之后的下一步。
+- `async` lambda、`async func(...)` 类型、带 `ref` / `out` 参数的函数类型、lambda 参数上的 `ref` 和默认值报 NYX2001。enum 的函数、struct 的 `var self` 函数当值也报 NYX2001。
+- lambda 用到 `Span<T>` 这类 ref struct 的局部变量：C# 不允许（CS8175），还没有 Nyxel 自己的检查，按 NYX2053 内部错误出来。
 - C# 的 `[NotNullWhen]` 这类特性不读：`if string.IsNullOrEmpty(s) { return }` 之后 `s` 仍是 `string?`。收窄只来自 ADR 列的几种写法。
 - 带数据的 enum 里，case 名和它自己的数据项同名（`case Score(Score: int)`）、和 union 的成员同名（`Value`、`HasValue`、`TryGetValue`），或者 enum 自己的成员叫这些名字时，生成的 C# 编不过（C# 的成员不能和所在类型同名），按 NYX2053 内部错误出来。要么改名规则，要么补一条 Nyxel 自己的检查，碰到再定。
 - 公开的成员用了 `internal` 的类型（`public func F(e: Element)`，`Element` 没写 `public`）还没有检查，到 Roslyn 报 CS0051，按 NYX2053 内部错误出来。

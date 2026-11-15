@@ -73,5 +73,6 @@
 | [0046](decisions/0046-data-enum-csharp-shape.md) | 带数据的 enum 在 C# 那边：`class enum` 是 C# 15 closed 的 record 层次，`struct enum` 是自己写的 union struct（每个 case 一个嵌套的 record struct，`TryGetValue` 不装箱），C# 的 `switch` 能查出漏掉的 case；case 的数据是 case 类型上的属性；`ToString` 同创建时的写法（`Burn(Amount = 12, Seconds = 3)`）；不带数据的 case 不写 `new`，数据项不能写默认值；改了 ADR-0024、0029 |
 | [0047](decisions/0047-dotnet-versions-tools-scripts-csharp.md) | .NET 版本分两处定：工具链 .NET 10（下次在 .NET 12 评估），编出的脚本最低要求 .NET 10（以后由项目选）；生成的 C# 用 C# 15，缺的特性类型自己声明，Roslyn 正式支持前用 Preview；改了 ADR-0002 |
 | [0048](decisions/0048-match-details.md) | `match` 的细节：到不了的分支是错误（同 C#）；`bool` 列出 `true`、`false` 就够；enum 的 case 只写名字；取出的数据是 `let`；当值用时的类型（期望的类型，否则共同类型，数字跟着它）；`case not null` 收窄，匹配过 null 的分支之后也收窄；改了 ADR-0009 |
+| [0049](decisions/0049-function-values-positional-arguments.md) | 调用 `func(...)` 类型的值只按位置传实参：它的参数没有名字（.NET 起的 `arg1`、`arg2` 和 lambda 的参数名都不算）；C# 声明的委托照旧能带名字 |
 
 新建决策：`./tools/new-adr.ps1 <slug>`。

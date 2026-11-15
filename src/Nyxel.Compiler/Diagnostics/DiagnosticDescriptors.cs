@@ -735,6 +735,42 @@ public static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor AssignToCaseData =
         Error("NYX2098", "'{0}' is data taken out of a case, which can't be assigned; copy it into a 'var' to change it.");
 
+    public static readonly DiagnosticDescriptor LambdaNotExpected =
+        Error("NYX2099", "A lambda can't be used where '{0}' is expected.");
+
+    public static readonly DiagnosticDescriptor LambdaNeedsParameterTypes =
+        Error("NYX2100", "Nothing here says what type '{0}' is: write it, as in 'func({0}: int)', or pass the lambda where a function type is expected.");
+
+    public static readonly DiagnosticDescriptor LambdaParameterCount =
+        Error("NYX2101", "The lambda doesn't fit '{0}': that takes {1}, the lambda {2}.");
+
+    public static readonly DiagnosticDescriptor LambdaParameterType =
+        Error("NYX2102", "In '{2}' the type of '{0}' is '{1}': write that type, or leave the type out.");
+
+    public static readonly DiagnosticDescriptor LambdaReturnType =
+        Error("NYX2103", "The lambda returns '{0}', but '{1}' returns {2}: write that, or leave the return type out.");
+
+    public static readonly DiagnosticDescriptor LambdaNoCommonReturnType =
+        Error("NYX2104", "The values this lambda returns have no type in common ({0}): write its return type, as in 'func(x: int) -> T {{ ... }}'.");
+
+    public static readonly DiagnosticDescriptor LambdaNotAllPathsReturn =
+        Error("NYX2105", "Not every path through this lambda returns a value; end it with 'return'.");
+
+    public static readonly DiagnosticDescriptor LambdaReturnValueFromVoid =
+        Error("NYX2106", "This lambda is a '{0}', which returns nothing; write 'return' without a value.");
+
+    public static readonly DiagnosticDescriptor LambdaReturnWithoutValue =
+        Error("NYX2107", "This lambda is a '{0}', which returns '{1}'; write 'return' with a value.");
+
+    public static readonly DiagnosticDescriptor SelfInStructLambda =
+        Error("NYX2108", "A lambda in a struct can't use 'self': it may run after the value it was called on is gone. Copy what it needs into a 'let' before the lambda.");
+
+    public static readonly DiagnosticDescriptor NoOverloadForFunctionType =
+        Error("NYX2109", "No overload of '{0}' fits '{1}': its parameters and return type must be those of the function type.");
+
+    public static readonly DiagnosticDescriptor NamedArgumentToFunctionValue =
+        Error("NYX2110", "The parameters of '{0}' have no names: pass the arguments by position, without '{1} ='.");
+
     private static DiagnosticDescriptor Error(string id, string messageFormat) =>
         new(id, DiagnosticSeverity.Error, messageFormat);
 }

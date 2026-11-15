@@ -208,7 +208,7 @@ internal sealed partial class MethodBinder
     private void NarrowAfterAssignment(Symbol variable, TypeSymbol declared, TypeSymbol valueType)
     {
         _flow = _flow.Remove(variable);
-        if (declared.IsNullable && !valueType.IsNullable && !valueType.IsError && valueType is not NullTypeSymbol)
+        if (declared.IsNullable && !valueType.IsNullable && !valueType.IsError && valueType is not NullTypeSymbol && !IsCapturedVar(variable))
         {
             _flow = _flow.SetItem(variable, declared.NonNullable);
         }
@@ -431,28 +431,54 @@ internal sealed partial class MethodBinder
         return candidates.Count == 1 ? candidates[0].TypeArguments[0] : null;
     }
 
-    /// <summary><c>return</c>, as a statement or on the right of <c>??</c>.</summary>
+    /// <summary>
+    /// <c>return</c>, as a statement or on the right of <c>??</c>: leaves the function being bound, or the lambda it is
+    /// in (ADR-0012).
+    /// </summary>
     private BoundReturn BindReturn(SyntaxNode syntax, SyntaxToken keyword, ExpressionSyntax? value)
     {
-        if (_method is null)
+        var function = _function;
+        if (function.Method is not { } method)
         {
             return new BoundReturn(syntax, null);
         }
-        var name = _method.MethodKind == MethodKind.Constructor ? "init" : _method.Name;
+        if (function.ReturnType is not { } returnType)
+        {
+            // Inferring a lambda's return type: the values as they are.
+            var returned = value is null ? null : BindValue(value);
+            function.Returned.Add(returned);
+            return new BoundReturn(syntax, returned);
+        }
+        var name = method.MethodKind == MethodKind.Constructor ? "init" : method.Name;
+        var functionType = function.FunctionType is { } type ? SymbolDisplay.FormatType(type) : "func";
         if (value is not { } expression)
         {
-            if (!_method.ReturnsVoid && !_method.ReturnType.IsError)
+            if (!returnType.IsVoid && !returnType.IsError)
             {
-                Report(DiagnosticDescriptors.ReturnWithoutValue, keyword, name, SymbolDisplay.FormatType(_method.ReturnType));
+                if (function.IsLambda)
+                {
+                    Report(DiagnosticDescriptors.LambdaReturnWithoutValue, keyword, functionType, SymbolDisplay.FormatType(returnType));
+                }
+                else
+                {
+                    Report(DiagnosticDescriptors.ReturnWithoutValue, keyword, name, SymbolDisplay.FormatType(returnType));
+                }
             }
             return new BoundReturn(syntax, null);
         }
-        if (_method.ReturnsVoid)
+        if (returnType.IsVoid)
         {
-            Report(DiagnosticDescriptors.ReturnValueFromVoid, expression, name);
+            if (function.IsLambda)
+            {
+                Report(DiagnosticDescriptors.LambdaReturnValueFromVoid, expression, functionType);
+            }
+            else
+            {
+                Report(DiagnosticDescriptors.ReturnValueFromVoid, expression, name);
+            }
             return new BoundReturn(syntax, BindValue(expression));
         }
-        return new BoundReturn(syntax, Convert(BindValue(expression, _method.ReturnType), _method.ReturnType, expression));
+        return new BoundReturn(syntax, Convert(BindValue(expression, returnType), returnType, expression));
     }
 
     private BoundStatement BindJump(JumpStatementSyntax syntax)

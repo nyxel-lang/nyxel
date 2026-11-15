@@ -28,9 +28,21 @@ public static class SymbolDisplay
         ArrayTypeSymbol array => $"{array.Name}<{FormatType(array.ElementType)}>",
         NullableTypeSymbol nullable => $"{FormatType(nullable.UnderlyingType)}?",
         NamedTypeSymbol named when Keyword(named.SpecialType) is { } keyword => keyword,
+        NamedTypeSymbol function when SymbolTable.IsFunctionType(function) => FormatFunctionType(function),
         NamedTypeSymbol { Arity: > 0 } generic => $"{generic.Name}<{string.Join(", ", generic.TypeArguments.Select(FormatType))}>",
         _ => type.Name,
     };
+
+    /// <summary><c>Func&lt;Enemy, bool&gt;</c> as <c>func(Enemy) -&gt; bool</c>, <c>Action&lt;int&gt;</c> as <c>func(int)</c> (ADR-0012).</summary>
+    private static string FormatFunctionType(NamedTypeSymbol function)
+    {
+        var arguments = function.TypeArguments;
+        if (function.Name == "Action")
+        {
+            return $"func({string.Join(", ", arguments.Select(FormatType))})";
+        }
+        return $"func({string.Join(", ", arguments[..^1].Select(FormatType))}) -> {FormatType(arguments[^1])}";
+    }
 
     private static string FormatParameters(MethodSymbol method) => string.Join(", ", method.Parameters.Select(FormatParameter));
 

@@ -32,8 +32,62 @@ internal sealed class BinderContext(SymbolTable table, DiagnosticBag diagnostics
 
     public NamedTypeSymbol String => table.GetSpecialType(SpecialType.System_String);
 
-    public void Report(DiagnosticDescriptor descriptor, SyntaxTree tree, SyntaxNode node, params object[] args) =>
+    public void Report(DiagnosticDescriptor descriptor, SyntaxTree tree, SyntaxNode node, params object[] args)
+    {
+        if (_trial is not null)
+        {
+            _trial.Count++;
+            return;
+        }
         diagnostics.Report(descriptor, new Location(tree.Text, node.Span), args);
+    }
+
+    // Trial binding --------------------------------------------------------------------------------------------
+    //
+    // A lambda passed to an overloaded function is bound once for each candidate's parameter types, to see whether
+    // it fits and what it returns (C#'s rules, docs/design/semantic-analysis.md). Those bindings are trials: their
+    // diagnostics are counted, not reported. The lambda is bound again for real with the overload chosen.
+
+    private TrialDiagnostics? _trial;
+
+    private sealed class TrialDiagnostics
+    {
+        public int Count { get; set; }
+    }
+
+    /// <summary>Runs <paramref name="bind"/> as a trial: whether it reported errors, and nothing reported.</summary>
+    public (T Result, bool HasErrors) Trial<T>(Func<T> bind)
+    {
+        var outer = _trial;
+        _trial = new TrialDiagnostics();
+        try
+        {
+            var result = bind();
+            return (result, _trial.Count > 0);
+        }
+        finally
+        {
+            _trial = outer;
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="bind"/> for real even inside a trial: for work that is kept and reports its problems
+    /// once, such as the value of a constant (<see cref="ConstantEvaluator"/>).
+    /// </summary>
+    public T NotTrial<T>(Func<T> bind)
+    {
+        var outer = _trial;
+        _trial = null;
+        try
+        {
+            return bind();
+        }
+        finally
+        {
+            _trial = outer;
+        }
+    }
 
     /// <summary>The type a keyword such as <c>int</c> names (ADR-0007).</summary>
     public NamedTypeSymbol? GetPredefinedType(SyntaxKind keyword)

@@ -21,9 +21,12 @@ internal sealed class ConstantEvaluator(BinderContext context) : IConstantValues
 
     /// <summary>
     /// The initial value of a field or auto property, converted to its type; null when it has none, or when it is
-    /// being bound already and names itself through constants.
+    /// being bound already and names itself through constants. Bound for real even when a lambda's trial binding
+    /// asks (<see cref="BinderContext.Trial{T}"/>): the result is kept, and its problems are reported once.
     /// </summary>
-    public BoundExpression? Initializer(Symbol member)
+    public BoundExpression? Initializer(Symbol member) => context.NotTrial(() => InitializerCore(member));
+
+    private BoundExpression? InitializerCore(Symbol member)
     {
         if (_initializers.TryGetValue(member, out var bound))
         {
@@ -55,7 +58,9 @@ internal sealed class ConstantEvaluator(BinderContext context) : IConstantValues
 
     public object? ValueOf(SourceFieldSymbol field) => Initializer(field)?.ConstantValue;
 
-    public object? ValueOf(SourceEnumCaseSymbol enumCase)
+    public object? ValueOf(SourceEnumCaseSymbol enumCase) => context.NotTrial(() => CaseValueOf(enumCase));
+
+    private object? CaseValueOf(SourceEnumCaseSymbol enumCase)
     {
         if (_caseValues.TryGetValue(enumCase, out var value))
         {

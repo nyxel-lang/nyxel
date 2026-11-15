@@ -619,6 +619,7 @@ let nearest = enemies.MinBy(func(e: Enemy) -> float {
 - 捕获规则同 C#；方法里的 lambda 可以用 `self`。
 - 成员函数仍用 `func Name(...)` 声明。
 - 在需要函数类型的地方，`对象.方法` / `类型名.函数` 不带括号就是这个函数本身（ADR-0017）：`slime.Died += self.OnSlimeDied`、`names.Select(Slime.Describe)`。别处不带括号写方法名是编译错误。
+- 调用 `func(...)` 类型的值只按位置传实参（ADR-0049）：它的参数没有名字，`subtract(5, 3)` 可以，`subtract(arg1 = 5, arg2 = 3)`、`subtract(a = 5, b = 3)` 是编译错误（lambda 的参数名不是函数类型的一部分）。C# 里声明的其他委托（`Predicate<T>`、引擎的 `DamageHandler`）的参数名是声明的人起的，照旧能带名字，同 C#。
 
 ## 泛型（ADR-0012、ADR-0031）
 

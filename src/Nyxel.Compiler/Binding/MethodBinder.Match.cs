@@ -218,7 +218,7 @@ internal sealed partial class MethodBinder
     /// inside <c>or</c>), the value matched isn't null in the arms after it, nor after the match when it gets there
     /// through them, as after <c>if x == null { return }</c>. Only null: no type says "not a Slime".
     /// </summary>
-    private static FlowState AfterArm(FlowState start, BoundExpression value, BoundPattern pattern, BoundExpression? when) =>
+    private FlowState AfterArm(FlowState start, BoundExpression value, BoundPattern pattern, BoundExpression? when) =>
         when is null && value.Type.IsNullable && Alternatives(pattern).Any(p => p is BoundNullPattern)
             ? Narrow(start, value, value.Type.NonNullable)
             : start;

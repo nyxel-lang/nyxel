@@ -16,6 +16,11 @@ internal sealed class CSharpWriter
     private int _indent;
     private bool _hidden;
 
+    /// <summary>A writer for code nested in a line of another one (a lambda's body), starting at its indentation.</summary>
+    public CSharpWriter(int indent = 0) => _indent = indent;
+
+    public int IndentLevel => _indent;
+
     public void Indent() => _indent++;
 
     public void Unindent() => _indent--;
@@ -49,5 +54,16 @@ internal sealed class CSharpWriter
 
     public override string ToString() => _text.ToString();
 
-    private void AppendLine(string line) => _text.Append(' ', _indent * IndentSize).Append(line).Append('\n');
+    /// <summary>
+    /// A line may hold lines of its own with their directives, from a nested writer (a lambda's body, rule 2): after
+    /// it, the next hidden line needs <c>#line hidden</c> again.
+    /// </summary>
+    private void AppendLine(string line)
+    {
+        _text.Append(' ', _indent * IndentSize).Append(line).Append('\n');
+        if (line.Contains("\n#line", StringComparison.Ordinal))
+        {
+            _hidden = false;
+        }
+    }
 }

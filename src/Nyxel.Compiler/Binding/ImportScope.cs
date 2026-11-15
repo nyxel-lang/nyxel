@@ -133,13 +133,28 @@ internal sealed class ImportScope
                 };
             case NullableTypeSyntax nullable:
                 return _context.Table.GetNullableType(BindType(nullable.ElementType));
-            case FunctionTypeSyntax:
-                return Error(DiagnosticDescriptors.NotSupportedYet, syntax, "A function type");
+            case FunctionTypeSyntax { AsyncKeyword: { } asyncKeyword }:
+                return Error(DiagnosticDescriptors.NotSupportedYet, asyncKeyword, "An 'async' function type");
+            case FunctionTypeSyntax function:
+                return BindFunctionType(function);
             case TupleTypeSyntax:
                 return Error(DiagnosticDescriptors.NotSupportedYet, syntax, "A tuple type");
             default:
                 return ErrorTypeSymbol.Instance;
         }
+    }
+
+    /// <summary><c>func(A, B) -&gt; R</c> is .NET's <c>Func&lt;A, B, R&gt;</c>, <c>func(A)</c> its <c>Action&lt;A&gt;</c> (ADR-0012).</summary>
+    private TypeSymbol BindFunctionType(FunctionTypeSyntax syntax)
+    {
+        var parameters = syntax.ParameterTypes.Select(BindType).ToImmutableArray();
+        var returnType = syntax.ReturnType is { } clause ? BindType(clause.Type) : _context.Void;
+        if (parameters.Any(p => p.IsError) || returnType.IsError)
+        {
+            return ErrorTypeSymbol.Instance;
+        }
+        return (TypeSymbol?)_context.Table.GetFunctionType(parameters, returnType)
+            ?? Error(DiagnosticDescriptors.NotSupportedYet, syntax, "A function type with more than 16 parameters");
     }
 
     /// <summary>A name in a type position: a type, a namespace (the left of a qualified name), or null after an error.</summary>

@@ -36,10 +36,13 @@ internal sealed partial class MethodBinder
         _ => null,
     };
 
-    /// <summary>The state with <paramref name="operand"/> narrowed to <paramref name="type"/>, if it is a local or parameter.</summary>
-    private static FlowState Narrow(FlowState state, BoundExpression operand, TypeSymbol type)
+    /// <summary>
+    /// The state with <paramref name="operand"/> narrowed to <paramref name="type"/>, if it is a local or parameter
+    /// that can be narrowed: not a <c>var</c> a lambda uses (ADR-0042).
+    /// </summary>
+    private FlowState Narrow(FlowState state, BoundExpression operand, TypeSymbol type)
     {
-        if (Narrowable(operand) is not var (variable, declared) || type.IsError)
+        if (Narrowable(operand) is not var (variable, declared) || type.IsError || IsCapturedVar(variable))
         {
             return state;
         }
@@ -476,6 +479,11 @@ internal sealed partial class MethodBinder
     private void ReportMaybeNull(BoundExpression operand, SyntaxNode location, bool suggestConditional)
     {
         var text = operand.Syntax.ToString();
+        if (CapturedVarRead(operand) is { } captured)
+        {
+            Report(DiagnosticDescriptors.MaybeNull, location, text, CapturedVarAdvice(captured));
+            return;
+        }
         var check = Narrowable(operand) is not null
             ? $"check it first ('if {text} != null {{ ... }}' or 'if {text} == null {{ return }}')"
             : $"store it in a local and check it ('let value = {text} ?? return')";
@@ -486,7 +494,8 @@ internal sealed partial class MethodBinder
     private void ReportMaybeNullConversion(BoundExpression value, TypeSymbol target, SyntaxNode location)
     {
         var text = value.Syntax.ToString();
-        var check = Narrowable(value) is not null
+        var check = CapturedVarRead(value) is { } captured ? CapturedVarAdvice(captured)
+            : Narrowable(value) is not null
             ? $"check '{text}' first ('if {text} == null {{ return }}'), or give a default with '??'"
             : $"check it with '?? return' or '?? throw', or give a default with '??'";
         Report(DiagnosticDescriptors.MaybeNullConversion, location, SymbolDisplay.FormatType(value.Type), SymbolDisplay.FormatType(target), check);

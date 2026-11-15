@@ -39,6 +39,12 @@ internal sealed partial class MethodBinder
                     Report(DiagnosticDescriptors.SelfNotAvailable, self);
                     return Bad(self);
                 }
+                if (_function.IsLambda && _containingType.TypeKind == TypeKind.Struct)
+                {
+                    // As in C# (CS1673): the lambda may outlive the call, and the struct it was called on.
+                    Report(DiagnosticDescriptors.SelfInStructLambda, self);
+                    return Bad(self);
+                }
                 return new BoundSelf(self, _containingType);
             case ParenthesizedExpressionSyntax parenthesized:
                 return BindExpression(parenthesized.Expression, expected);
@@ -70,6 +76,8 @@ internal sealed partial class MethodBinder
                 return BindAs(asExpression);
             case MatchExpressionSyntax match:
                 return BindMatchExpression(match, expected);
+            case LambdaExpressionSyntax lambda:
+                return BindLambda(lambda, expected);
             case TypeSyntax type:
                 return new BoundTypeExpression(type, _scope.BindType(type));
             default:

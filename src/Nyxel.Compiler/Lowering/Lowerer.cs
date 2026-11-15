@@ -17,7 +17,7 @@ namespace Nyxel.Compiler.Lowering;
 /// </summary>
 internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> referencesHave)
 {
-    private readonly CSharpWriter _writer = new();
+    private CSharpWriter _writer = new();
     private SourceText _source = null!;
     private int _temporaries;
     private Dictionary<LocalSymbol, string> _localNames = [];
@@ -693,6 +693,7 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
     private const int RelationalPrecedence = 11;
     private const int EqualityPrecedence = 10;
     private const int CoalescePrecedence = 4;
+    private const int LambdaPrecedence = 1;
 
     private string Expression(BoundExpression expression, int parentPrecedence = 0)
     {
@@ -813,10 +814,69 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 return (InterpolatedString(interpolated), PrimaryPrecedence);
             case BoundMatchExpression match:
                 return MatchExpression(match);
+            case BoundLambda lambda:
+                return (Lambda(lambda), LambdaPrecedence);
+            case BoundFunctionValue function:
+                // new Func<int, int>(this.Double): C# picks the overload the function type takes, as the binder did.
+                var target = $"{Receiver(function.Receiver, function.Method.ContainingType)}.{Escape(function.Method.Name)}";
+                return ($"new {TypeName(function.Type)}({target})", PrimaryPrecedence);
             default:
                 throw new InvalidOperationException($"{expression.GetType().Name} can't be lowered; binding should have reported an error.");
         }
     }
+
+    /// <summary>
+    /// A lambda, with its parameters' types written out so that C# reads it as the binder did: <c>(Enemy e) =&gt;</c>.
+    /// Its body goes on lines of its own with their own directives (debug-mapping.md, rule 2), so a breakpoint can
+    /// stop inside it: an expression body on one line mapped to the expression, a block as a function's body, braces
+    /// included. The lines are written by a writer of their own, one indentation deeper, and become part of the line
+    /// the lambda is in.
+    /// </summary>
+    private string Lambda(BoundLambda lambda)
+    {
+        var parameters = string.Join(", ", lambda.Lambda.Parameters.Select(p => $"{TypeName(p.Type)} {Escape(p.Name)}"));
+        var syntax = lambda.Lambda.Syntax;
+        var outer = _writer;
+        var (loops, switchDepth) = (_loops.ToList(), _switchDepth);
+        // break and continue can't leave a lambda: its loops start afresh.
+        (_writer, _switchDepth) = (new CSharpWriter(outer.IndentLevel + 1), 0);
+        _loops.Clear();
+        if (syntax.Body is { } block)
+        {
+            WriteBrace(block.OpenBraceToken, "{");
+            _writer.Indent();
+            foreach (var statement in lambda.Body.Statements)
+            {
+                LowerStatement(statement);
+            }
+            _writer.Unindent();
+            WriteBrace(block.CloseBraceToken, "}");
+        }
+        else if (syntax.ExpressionBody is { Expression: var expression })
+        {
+            var text = lambda.Body.Statements.Single() switch
+            {
+                BoundReturn { Value: { } value } => Expression(value),
+                BoundExpressionStatement statement => Expression(statement.Expression),
+                var other => throw new InvalidOperationException($"{other.GetType().Name} as a lambda's expression body."),
+            };
+            _writer.WriteMapped(_source, expression.Span, text);
+        }
+        var body = _writer.ToString().TrimEnd('\n');
+        (_writer, _switchDepth) = (outer, switchDepth);
+        _loops.AddRange(loops);
+        if (_inHole > 0)
+        {
+            // In an interpolated string: the same code without its directives, on one line. The lambda's body then
+            // has no sequence points of its own (a known limit, lowering.md).
+            var lines = body.Split('\n').Where(l => !l.StartsWith("#line", StringComparison.Ordinal)).Select(l => l.Trim());
+            return $"({parameters}) => {string.Join(" ", lines)}";
+        }
+        return $"({parameters}) =>\n{body}";
+    }
+
+    // Inside the hole of an interpolated string, where C# reads no directives.
+    private int _inHole;
 
     /// <summary>
     /// A local or parameter read where a check narrowed it: C# needs a cast to the narrower type, except from a
@@ -862,8 +922,11 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 builder.Append(CSharpLiteral.FormatLiteral(text, quote: false).Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal));
                 continue;
             }
-            // Parentheses keep a ':' inside the expression (global::) from starting the format.
+            // Parentheses keep a ':' inside the expression (global::) from starting the format. C# reads no
+            // directive inside the string, so a lambda in a hole goes on the one line (InHole).
+            _inHole++;
             builder.Append("{(").Append(Expression(part.Value!)).Append(')');
+            _inHole--;
             if (part.Alignment is { } alignment)
             {
                 builder.Append(',').Append(Expression(alignment));

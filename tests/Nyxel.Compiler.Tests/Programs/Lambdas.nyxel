@@ -1,0 +1,81 @@
+import System
+import System.Collections.Generic
+
+// Lambdas and function types (ADR-0012), functions as values (ADR-0017).
+class Scoreboard {
+    var total: int = 0
+    let onScore: func(int) -> int
+
+    init(bonus: int) {
+        self.onScore = func(points) = points + bonus
+    }
+
+    func Add(self, points: int) {
+        self.total += self.onScore(points)
+    }
+
+    static func Twice(n: int) -> int = n * 2
+
+    static func Apply(f: func(int) -> int, x: int) -> int {
+        return f(x)
+    }
+
+    static func Main() {
+        let square: func(int) -> int = func(x) = x * x
+        Console.WriteLine(square(7))
+
+        // A lambda whose parameters have types has the type of what it is.
+        let add = func(a: int, b: int) = a + b
+        Console.WriteLine(add(2, 3))
+
+        let numbers = new List<int>()
+        for i in 1...10 {
+            numbers.Add(i)
+        }
+        numbers.RemoveAll(func(n) = n % 3 == 0)
+        numbers.Sort(func(a, b) = b - a)
+        numbers.ForEach(func(n) {
+            Console.Write(n)
+            Console.Write(";")
+        })
+        Console.WriteLine()
+
+        // Each pass of a loop has its own variable: every lambda keeps its own value.
+        let getters = new List<func() -> int>()
+        for i in 0..<3 {
+            getters.Add(func() = i * 10)
+        }
+        for getter in getters {
+            Console.WriteLine(getter())
+        }
+
+        // A lambda changes a var around it.
+        var sum = 0
+        numbers.ForEach(func(n) { sum += n })
+        Console.WriteLine(sum)
+
+        // A function as a value, and a lambda with a block that returns.
+        Console.WriteLine(Scoreboard.Apply(Scoreboard.Twice, 21))
+        Console.WriteLine(Scoreboard.Apply(func(x) {
+            if x > 10 {
+                return x - 10
+            }
+            return x + 10
+        }, 4))
+        // In an interpolated string the lambda stays on its line: C# reads no #line there.
+        Console.WriteLine($"twice: {Scoreboard.Apply(func(x) = x * 2, 4)}")
+
+        let board = new Scoreboard(bonus = 5)
+        let add2: func(int) = board.Add
+        add2(10)
+        add2(1)
+        Console.WriteLine(board.total)
+
+        // A let checked before the lambda stays checked inside it.
+        let name: string? = Environment.GetEnvironmentVariable("NYXEL_NO_SUCH_VARIABLE") ?? "nyxel"
+        if name != null {
+            let shout = func() = name.ToUpperInvariant()
+            Console.WriteLine(shout())
+        }
+    }
+}

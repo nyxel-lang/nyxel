@@ -27,6 +27,8 @@ internal sealed partial class MethodBinder
         _scope = scope;
         _containingType = containingType;
         _method = method;
+        _function = new FunctionFrame(method, method?.ReturnType, null);
+        _bodySyntax = method?.Syntax;
         _scopes.Add([]);
         foreach (var parameter in method?.Parameters ?? [])
         {
@@ -65,8 +67,11 @@ internal sealed partial class MethodBinder
     }
 
     /// <summary>The initial value of a field or an auto property, converted to its type.</summary>
-    public BoundExpression BindInitializer(EqualsValueClauseSyntax initializer, TypeSymbol type) =>
-        Convert(BindValue(initializer.Value, type), type);
+    public BoundExpression BindInitializer(EqualsValueClauseSyntax initializer, TypeSymbol type)
+    {
+        _bodySyntax = initializer;
+        return Convert(BindValue(initializer.Value, type), type);
+    }
 
     // Scopes ---------------------------------------------------------------------------------------------------
 
@@ -89,9 +94,16 @@ internal sealed partial class MethodBinder
     private LocalSymbol DeclareLocal(SyntaxToken identifier, TypeSymbol type, bool isReadOnly)
     {
         var local = new LocalSymbol(identifier.Text, type, isReadOnly, identifier);
+        DeclareName(identifier, local);
+        return local;
+    }
+
+    /// <summary>A local, or a lambda's parameter, in the innermost scope; a name visible here already is reported (ADR-0036).</summary>
+    private void DeclareName(SyntaxToken identifier, Symbol symbol)
+    {
         if (identifier.IsMissing)
         {
-            return local;
+            return;
         }
         if (LookupLocal(identifier.Text) is { } existing)
         {
@@ -103,8 +115,7 @@ internal sealed partial class MethodBinder
             };
             Report(DiagnosticDescriptors.NameAlreadyDeclared, identifier, identifier.Text, Tree.Text.GetLinePosition(position).Line + 1);
         }
-        _scopes[^1][identifier.Text] = local;
-        return local;
+        _scopes[^1][identifier.Text] = symbol;
     }
 
     // Values and conversions ------------------------------------------------------------------------------------
@@ -113,9 +124,15 @@ internal sealed partial class MethodBinder
     /// An expression that must be a value: not a type, namespace or function name. A call of a function that returns
     /// nothing is a value only as a statement of its own.
     /// </summary>
-    private BoundExpression BindValue(ExpressionSyntax syntax, TypeSymbol? expected = null, bool allowVoid = false)
+    private BoundExpression BindValue(ExpressionSyntax syntax, TypeSymbol? expected = null, bool allowVoid = false) =>
+        CheckValue(BindExpression(syntax, expected), syntax, expected, allowVoid);
+
+    /// <summary>
+    /// <see cref="BindValue"/> for an expression bound already. A function name is a value where a function type is
+    /// expected (ADR-0017).
+    /// </summary>
+    private BoundExpression CheckValue(BoundExpression bound, ExpressionSyntax syntax, TypeSymbol? expected, bool allowVoid = false)
     {
-        var bound = BindExpression(syntax, expected);
         switch (bound)
         {
             case BoundTypeExpression type:
@@ -127,6 +144,8 @@ internal sealed partial class MethodBinder
             case BoundNamespaceExpression ns:
                 Report(DiagnosticDescriptors.NamespaceIsNotValue, syntax, ns.Namespace.FullName);
                 return Bad(syntax);
+            case BoundMethodGroup group when expected?.NonNullable.TypeKind == TypeKind.Delegate:
+                return BindFunctionValue(group, expected, syntax);
             case BoundMethodGroup group:
                 Report(DiagnosticDescriptors.FunctionIsNotValue, syntax, group.Name);
                 return Bad(syntax);

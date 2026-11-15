@@ -11,9 +11,16 @@ internal sealed partial class MethodBinder
 {
     /// <summary>
     /// An argument before overload resolution. A number-only argument is bound with its natural type for now and
-    /// again with the chosen parameter's type afterwards, since the parameter decides its type (ADR-0013).
+    /// again with the chosen parameter's type afterwards, since the parameter decides its type (ADR-0013). So is a
+    /// lambda or a function name (<see cref="IsFunction"/>): the parameter's function type gives it its meaning.
     /// </summary>
-    private sealed record PendingArgument(ArgumentSyntax Syntax, string? Name, BoundExpression Value, bool IsLiteral);
+    private sealed record PendingArgument(ArgumentSyntax Syntax, string? Name, BoundExpression Value, bool IsLiteral)
+    {
+        /// <summary>A lambda (<see cref="BoundUnboundLambda"/>) or a function name (<see cref="BoundMethodGroup"/>).</summary>
+        public bool IsFunction => Value is BoundUnboundLambda or BoundMethodGroup;
+
+        public bool HasErrors => !IsFunction && Value.HasErrors;
+    }
 
     private ImmutableArray<PendingArgument> BindArguments(ArgumentListSyntax syntax)
     {
@@ -27,11 +34,27 @@ internal sealed partial class MethodBinder
             }
             var name = argument.NameEquals?.Name.Identifier is { IsMissing: false } identifier ? identifier.Text : null;
             var isLiteral = IsLiteralOnly(argument.Expression);
-            var value = isLiteral ? BindLiteralOnly(argument.Expression, null) : BindValue(argument.Expression);
+            BoundExpression value;
+            if (isLiteral)
+            {
+                value = BindLiteralOnly(argument.Expression, null);
+            }
+            else if (Unparenthesized(argument.Expression) is LambdaExpressionSyntax lambda)
+            {
+                value = new BoundUnboundLambda(lambda);
+            }
+            else
+            {
+                var bound = BindExpression(argument.Expression, null);
+                value = bound is BoundMethodGroup ? bound : CheckValue(bound, argument.Expression, null);
+            }
             arguments.Add(new PendingArgument(argument, name, value, isLiteral));
         }
         return arguments.ToImmutable();
     }
+
+    private static ExpressionSyntax Unparenthesized(ExpressionSyntax syntax) =>
+        syntax is ParenthesizedExpressionSyntax parenthesized ? Unparenthesized(parenthesized.Expression) : syntax;
 
     private BoundExpression BindInvocation(InvocationExpressionSyntax syntax)
     {
@@ -49,15 +72,47 @@ internal sealed partial class MethodBinder
                 return Bad(syntax);
             case { HasErrors: true }:
                 return Bad(syntax, target);
+            case { Type.NonNullable.TypeKind: TypeKind.Delegate }:
+                return BindFunctionValueCall(syntax, CheckValue(target, syntax.Expression, null), arguments);
             default:
                 Report(DiagnosticDescriptors.NotCallable, syntax.Expression);
                 return Bad(syntax, target);
         }
     }
 
+    /// <summary>
+    /// <c>pred(x)</c>, <c>self.onHit(enemy)</c>: calling a value of a function type, through its <c>Invoke</c>. A
+    /// <c>func(...)</c> has no parameter names, so its arguments go by position (ADR-0049); a delegate declared in C#
+    /// has the names its author gave, and takes them as in C#.
+    /// </summary>
+    private BoundExpression BindFunctionValueCall(InvocationExpressionSyntax syntax, BoundExpression function, ImmutableArray<PendingArgument> arguments)
+    {
+        if (function.HasErrors || arguments.Any(a => a.HasErrors))
+        {
+            return Bad(syntax, function);
+        }
+        if (SymbolTable.IsFunctionType(function.Type.NonNullable) && arguments.FirstOrDefault(a => a.Name is not null) is { } named)
+        {
+            Report(DiagnosticDescriptors.NamedArgumentToFunctionValue, named.Syntax.NameEquals!, SymbolDisplay.FormatType(function.Type.NonNullable), named.Name!);
+            return Bad(syntax, function);
+        }
+        if (function.Type.IsNullable)
+        {
+            ReportMaybeNull(function, syntax.Expression, suggestConditional: false);
+            return Bad(syntax, function);
+        }
+        if (SymbolTable.DelegateInvoke(function.Type) is not { } invoke)
+        {
+            Report(DiagnosticDescriptors.NotCallable, syntax.Expression);
+            return Bad(syntax, function);
+        }
+        var resolved = Resolve(syntax, syntax.Expression.ToString(), [invoke], arguments);
+        return resolved is null ? Bad(syntax, function) : new BoundCall(syntax, function, invoke, resolved.Arguments);
+    }
+
     private BoundExpression BindCall(InvocationExpressionSyntax syntax, BoundMethodGroup group, ImmutableArray<PendingArgument> arguments)
     {
-        if (arguments.Any(a => a.Value.HasErrors))
+        if (arguments.Any(a => a.HasErrors))
         {
             return Bad(syntax);
         }
@@ -93,7 +148,7 @@ internal sealed partial class MethodBinder
         }
         var (type, @case) = BindCreated(syntax.Type);
         var arguments = BindArguments(syntax.ArgumentList);
-        if (type.IsError || arguments.Any(a => a.Value.HasErrors))
+        if (type.IsError || arguments.Any(a => a.HasErrors))
         {
             return Bad(syntax);
         }
@@ -118,6 +173,10 @@ internal sealed partial class MethodBinder
             {
                 Report(DiagnosticDescriptors.ArrayElementsStartNull, syntax.Type, SymbolDisplay.FormatType(array), SymbolDisplay.FormatType(array.ElementType));
                 return Bad(syntax);
+            }
+            if (arguments.FirstOrDefault(a => a.IsFunction) is { } function)
+            {
+                return NotSupported(function.Syntax, "A function for the elements of an array");
             }
             var lengths = arguments.Select(a => Convert(a.IsLiteral ? BindLiteralOnly(a.Syntax.Expression, _context.Int) : a.Value, _context.Int)).ToImmutableArray();
             return new BoundArrayCreation(syntax, array, lengths);
@@ -206,7 +265,7 @@ internal sealed partial class MethodBinder
             return NotSupported(slice, "A slice");
         }
         var arguments = BindArguments(syntax.ArgumentList);
-        if (receiver.HasErrors || arguments.Any(a => a.Value.HasErrors))
+        if (receiver.HasErrors || arguments.Any(a => a.HasErrors))
         {
             return Bad(syntax, receiver);
         }
@@ -216,6 +275,11 @@ internal sealed partial class MethodBinder
             if (arguments.Length != array.Rank)
             {
                 Report(DiagnosticDescriptors.IndexCount, syntax.ArgumentList, SymbolDisplay.FormatType(array), array.Rank, arguments.Length);
+                return Bad(syntax, receiver);
+            }
+            if (arguments.FirstOrDefault(a => a.IsFunction) is { } function)
+            {
+                Report(DiagnosticDescriptors.CannotConvert, function.Syntax.Expression, "func", "int");
                 return Bad(syntax, receiver);
             }
             // As in C#, an index can be any of int, uint, long, ulong; the smaller types become int.
@@ -245,8 +309,10 @@ internal sealed partial class MethodBinder
     // C#'s rules (the "overload resolution" section of the C# specification), as far as the first slice of M2 needs
     // them: arguments matched by position and by name, optional parameters, implicit conversions, and the better
     // function member by better conversion from each argument. Before them, number literals get a step of their own
-    // (ADR-0037). Generic functions, 'params' in expanded form beyond zero arguments and lambdas come later. Tests
-    // compare the choice with Roslyn's (OverloadResolutionTests).
+    // (ADR-0037). A lambda fits a function type when its body binds with the parameter types (a trial, see
+    // BinderContext.Trial), and the better function type is the one whose return type its inferred one matches best.
+    // Generic functions and 'params' in expanded form beyond zero arguments come later. Tests compare the choice with
+    // Roslyn's (OverloadResolutionTests).
 
     private sealed record Resolution(Symbol Member, ImmutableArray<BoundArgument> Arguments);
 
@@ -278,6 +344,21 @@ internal sealed partial class MethodBinder
     }
 
     private Resolution? Resolve(SyntaxNode syntax, string name, ImmutableArray<Symbol> members, ImmutableArray<PendingArgument> arguments)
+    {
+        // What trials of the lambdas find holds for this resolution: the code around them stays the same.
+        var (fits, returns) = (_lambdaFits, _lambdaReturns);
+        (_lambdaFits, _lambdaReturns) = ([], []);
+        try
+        {
+            return ResolveCore(syntax, name, members, arguments);
+        }
+        finally
+        {
+            (_lambdaFits, _lambdaReturns) = (fits, returns);
+        }
+    }
+
+    private Resolution? ResolveCore(SyntaxNode syntax, string name, ImmutableArray<Symbol> members, ImmutableArray<PendingArgument> arguments)
     {
         // A literal follows the arguments that have a type (ADR-0037): first the overload that takes them as they are,
         // so Math.Max(speed, 0.5) with a float speed picks Max(float, float). Without exactly one, the literals keep
@@ -320,13 +401,20 @@ internal sealed partial class MethodBinder
         for (var i = 0; i < arguments.Length; i++)
         {
             var parameter = best.Parameters[best.ParameterOf[i]];
-            var value = arguments[i].IsLiteral ? BindLiteralOnly(arguments[i].Syntax.Expression, parameter.Type) : arguments[i].Value;
-            bound.Add(new BoundArgument(parameter, Convert(value, parameter.Type, arguments[i].Syntax.Expression), arguments[i].Name));
+            var expression = arguments[i].Syntax.Expression;
+            var value = arguments[i] switch
+            {
+                { IsLiteral: true } => BindLiteralOnly(expression, parameter.Type),
+                { Value: BoundUnboundLambda lambda } => BindLambda(lambda.Syntax, parameter.Type),
+                { Value: BoundMethodGroup group } => BindFunctionValue(group, parameter.Type, expression),
+                var argument => argument.Value,
+            };
+            bound.Add(new BoundArgument(parameter, Convert(value, parameter.Type, expression), arguments[i].Name));
         }
         return new Resolution(best.Member, bound.ToImmutable());
     }
 
-    private static List<Candidate> Applicable(List<Symbol> members, ImmutableArray<PendingArgument> arguments, ArgumentRule rule)
+    private List<Candidate> Applicable(List<Symbol> members, ImmutableArray<PendingArgument> arguments, ArgumentRule rule)
     {
         var applicable = new List<Candidate>();
         foreach (var member in members)
@@ -341,7 +429,7 @@ internal sealed partial class MethodBinder
     }
 
     /// <summary>The candidate better than every other one, if there is one.</summary>
-    private static Candidate? Best(List<Candidate> applicable, ImmutableArray<PendingArgument> arguments, ArgumentRule rule) =>
+    private Candidate? Best(List<Candidate> applicable, ImmutableArray<PendingArgument> arguments, ArgumentRule rule) =>
         applicable.FirstOrDefault(c => applicable.All(other => ReferenceEquals(other, c) || Better(c, other, arguments, rule) > 0));
 
     private static ImmutableArray<ParameterSymbol> ParametersOf(Symbol member) => member switch
@@ -352,7 +440,7 @@ internal sealed partial class MethodBinder
         _ => [],
     };
 
-    private static bool IsApplicable(Candidate candidate, ImmutableArray<PendingArgument> arguments, ArgumentRule rule)
+    private bool IsApplicable(Candidate candidate, ImmutableArray<PendingArgument> arguments, ArgumentRule rule)
     {
         var parameters = candidate.Parameters;
         var parameterOf = new int[arguments.Length];
@@ -402,8 +490,18 @@ internal sealed partial class MethodBinder
     /// literal converts to any integer type that holds it, as a C# constant does, and with
     /// <see cref="ArgumentRule.DecimalLiterals"/> a decimal literal converts to <c>float</c> and <c>decimal</c> too.
     /// </summary>
-    private static ConversionKind? ArgumentConversion(PendingArgument argument, TypeSymbol parameterType, ArgumentRule rule)
+    private ConversionKind? ArgumentConversion(PendingArgument argument, TypeSymbol parameterType, ArgumentRule rule)
     {
+        switch (argument.Value)
+        {
+            case BoundUnboundLambda lambda:
+                return LambdaFits(lambda.Syntax, parameterType) ? ConversionKind.Identity : null;
+            case BoundMethodGroup group:
+                return parameterType.NonNullable is { TypeKind: TypeKind.Delegate } functionType && SymbolTable.DelegateInvoke(functionType) is { } invoke
+                    && FunctionValueTarget(group, invoke) is not null
+                    ? ConversionKind.Identity
+                    : null;
+        }
         if (rule == ArgumentRule.LiteralsFollow)
         {
             if (!argument.IsLiteral)
@@ -455,15 +553,19 @@ internal sealed partial class MethodBinder
     };
 
     /// <summary>Positive when <paramref name="p"/> is the better function member, negative when <paramref name="q"/> is.</summary>
-    private static int Better(Candidate p, Candidate q, ImmutableArray<PendingArgument> arguments, ArgumentRule rule)
+    private int Better(Candidate p, Candidate q, ImmutableArray<PendingArgument> arguments, ArgumentRule rule)
     {
         var pBetter = false;
         var qBetter = false;
         for (var i = 0; i < arguments.Length; i++)
         {
-            var comparison = rule == ArgumentRule.LiteralsFollow && arguments[i].IsLiteral
-                ? BetterLiteralConversion(arguments[i].Value.Type, p.ParameterType(i), q.ParameterType(i))
-                : BetterConversion(arguments[i].Value.Type, p.ParameterType(i), q.ParameterType(i));
+            var comparison = arguments[i] switch
+            {
+                { Value: BoundUnboundLambda lambda } => BetterLambdaConversion(lambda.Syntax, p.ParameterType(i), q.ParameterType(i)),
+                { Value: BoundMethodGroup } => 0,
+                { IsLiteral: true } when rule == ArgumentRule.LiteralsFollow => BetterLiteralConversion(arguments[i].Value.Type, p.ParameterType(i), q.ParameterType(i)),
+                _ => BetterConversion(arguments[i].Value.Type, p.ParameterType(i), q.ParameterType(i)),
+            };
             pBetter |= comparison > 0;
             qBetter |= comparison < 0;
         }
@@ -491,6 +593,41 @@ internal sealed partial class MethodBinder
             return firstNumeric == secondNumeric ? 0 : firstNumeric ? 1 : -1;
         }
         return BetterConversion(natural, first, second);
+    }
+
+    /// <summary>
+    /// C#'s better conversion from a lambda to one of two function types (the C# specification, "better conversion
+    /// from expression"): the one whose return type is the lambda's inferred return type exactly; then, with the same
+    /// parameters, the one whose return type the inferred one converts to better, or the one that returns a value
+    /// over one that returns nothing.
+    /// </summary>
+    private int BetterLambdaConversion(LambdaExpressionSyntax lambda, TypeSymbol first, TypeSymbol second)
+    {
+        if (Conversions.IsSameRuntimeType(first, second)
+            || SymbolTable.DelegateInvoke(first.NonNullable) is not { } firstInvoke
+            || SymbolTable.DelegateInvoke(second.NonNullable) is not { } secondInvoke)
+        {
+            return 0;
+        }
+        var firstReturn = InferredReturnType(lambda, firstInvoke);
+        var secondReturn = InferredReturnType(lambda, secondInvoke);
+        var firstExact = firstReturn is not null && Conversions.IsSameRuntimeType(firstReturn, firstInvoke.ReturnType);
+        var secondExact = secondReturn is not null && Conversions.IsSameRuntimeType(secondReturn, secondInvoke.ReturnType);
+        if (firstExact != secondExact)
+        {
+            return firstExact ? 1 : -1;
+        }
+        var sameParameters = firstInvoke.Parameters.Length == secondInvoke.Parameters.Length
+            && firstInvoke.Parameters.Zip(secondInvoke.Parameters).All(pair => ReferenceEquals(pair.First.Type, pair.Second.Type));
+        if (!sameParameters)
+        {
+            return 0;
+        }
+        if (firstInvoke.ReturnsVoid != secondInvoke.ReturnsVoid)
+        {
+            return firstInvoke.ReturnsVoid ? -1 : 1;
+        }
+        return firstReturn is null || firstInvoke.ReturnsVoid ? 0 : BetterConversion(firstReturn, firstInvoke.ReturnType, secondInvoke.ReturnType);
     }
 
     /// <summary>C#'s better conversion from an argument of type <paramref name="source"/> to one of two parameter types.</summary>
@@ -552,15 +689,40 @@ internal sealed partial class MethodBinder
             {
                 for (var i = 0; i < arguments.Length; i++)
                 {
-                    if (ArgumentConversion(arguments[i], parameters[i].Type, ArgumentRule.DecimalLiterals) is null)
+                    if (ArgumentConversion(arguments[i], parameters[i].Type, ArgumentRule.DecimalLiterals) is not null)
                     {
-                        Report(DiagnosticDescriptors.CannotConvert, arguments[i].Syntax.Expression,
-                            SymbolDisplay.FormatType(arguments[i].Value.Type), SymbolDisplay.FormatType(parameters[i].Type));
-                        return;
+                        continue;
                     }
+                    switch (arguments[i].Value)
+                    {
+                        // Binding it for real against the parameter says what is wrong: the parameters, or its body.
+                        case BoundUnboundLambda lambda:
+                            BindLambda(lambda.Syntax, parameters[i].Type);
+                            break;
+                        case BoundMethodGroup group:
+                            BindFunctionValue(group, parameters[i].Type, arguments[i].Syntax.Expression);
+                            break;
+                        default:
+                            Report(DiagnosticDescriptors.CannotConvert, arguments[i].Syntax.Expression,
+                                SymbolDisplay.FormatType(arguments[i].Value.Type), SymbolDisplay.FormatType(parameters[i].Type));
+                            break;
+                    }
+                    return;
                 }
             }
         }
-        Report(DiagnosticDescriptors.NoMatchingOverload, syntax, name, string.Join(", ", arguments.Select(a => SymbolDisplay.FormatType(a.Value.Type))));
+        Report(DiagnosticDescriptors.NoMatchingOverload, syntax, name, string.Join(", ", arguments.Select(Describe)));
+
+        static string Describe(PendingArgument argument) => argument.Value switch
+        {
+            BoundUnboundLambda lambda => LambdaDisplay(lambda.Syntax),
+            BoundMethodGroup group => group.Name,
+            var value => SymbolDisplay.FormatType(value.Type),
+        };
     }
+
+    /// <summary>A lambda as a list of arguments shows it: <c>func(e)</c>, <c>func(x: int) -&gt; int</c>.</summary>
+    private static string LambdaDisplay(LambdaExpressionSyntax lambda) =>
+        $"func({string.Join(", ", lambda.ParameterList.Parameters.OfType<ParameterSyntax>().Select(p => p.Type is { } type ? $"{p.Identifier.Text}: {type}" : p.Identifier.Text))})"
+        + (lambda.ReturnType is { } returnType ? $" -> {returnType.Type}" : "");
 }

@@ -294,9 +294,13 @@ internal sealed partial class Lowerer
     {
         var names = new Dictionary<LocalSymbol, string>();
         var used = new HashSet<string>(taken.Concat(parameters));
-        foreach (var local in body.DescendantsAndSelf().SelectMany(DeclaredLocals))
+        foreach (var node in body.DescendantsAndSelf())
         {
-            used.Add(local.Name);
+            used.UnionWith(DeclaredLocals(node).Select(l => l.Name));
+            if (node is BoundLambda lambda)
+            {
+                used.UnionWith(lambda.Lambda.Parameters.Select(p => p.Name));
+            }
         }
         // Per open scope: the names declared in it, and those of the scopes inside it that are closed already.
         var scopes = new List<(HashSet<string> Own, HashSet<string> Inner)> { ([.. taken], []) };

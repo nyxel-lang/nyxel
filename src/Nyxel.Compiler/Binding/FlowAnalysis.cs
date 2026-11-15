@@ -33,13 +33,14 @@ internal static class FlowAnalysis
 
     /// <summary>
     /// The statements that leave from inside a statement's value: on the right of <c>??</c> (<c>let t = x ?? return</c>)
-    /// and the arms of a match that leave (<c>let t = match x { case _ -&gt; return }</c>).
+    /// and the arms of a match that leave (<c>let t = match x { case _ -&gt; return }</c>). Not those inside a lambda
+    /// in the value, which leave the lambda.
     /// </summary>
     public static IEnumerable<BoundStatement> ValueJumps(BoundStatement statement) => statement switch
     {
         BoundBlock or BoundIf or BoundWhile or BoundForRange or BoundForEach or BoundMatchStatement => [],
         _ => statement.GetChildren().OfType<BoundExpression>()
-            .SelectMany(e => e.DescendantsAndSelf())
+            .SelectMany(e => e.DescendantsAndSelf(intoLambdas: false))
             .SelectMany(node => node switch
             {
                 BoundCoalesce { Jump: { } jump } => [jump],

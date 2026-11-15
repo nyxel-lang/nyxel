@@ -288,6 +288,18 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2096` | 被匹配的 enum 自己的 case 写了类型名：`match` 里 case 只写名字（ADR-0048） | `case Element.Fire` 写成 `case Fire` |
 | `NYX2097` | 当值用的 `match` 各分支没有共同的类型，也没有期望的类型（ADR-0048） | 一个分支是 `1`、另一个是 `"x"` |
 | `NYX2098` | 给 `match` 取出的 case 数据赋值（ADR-0048：它是 `let`，模式里没有写 `var` 的地方）；消息建议先存进 `var` | `case Burn(amount, _) -> amount = 1` |
+| `NYX2099` | lambda 用在要的不是函数类型的地方，参数又没写类型（ADR-0012）。参数都写了类型时 lambda 有自己的类型，照常报 NYX2008 | `let n: int = func(x) = 1` |
+| `NYX2100` | lambda 没有可以转换成的函数类型，参数又没写类型：推不出参数的类型 | `let f = func(x) = x` |
+| `NYX2101` | lambda 的参数个数和要转换成的函数类型不同 | `let f: func(int) -> int = func(a, b) = a` |
+| `NYX2102` | lambda 参数写的类型和函数类型的不同（同 C#，要完全一样） | `let f: func(int) -> int = func(x: string) = 1` |
+| `NYX2103` | lambda 写的返回类型和函数类型的不同 | `let f: func(int) -> int = func(x) -> long = x` |
+| `NYX2104` | 没有函数类型、也没写返回类型的 lambda，各个 `return` 的值没有共同的类型 | 一个 `return 1`、一个 `return "x"` |
+| `NYX2105` | 有返回值的 lambda 不是每条路径都 `return`（函数的是 NYX2034） | `func(x) { if x > 0 { return 1 } }` 给 `func(int) -> int` |
+| `NYX2106` | 函数类型没有返回值，lambda 却 `return` 了值 | `let f: func(int) = func(x) { return x }` |
+| `NYX2107` | 函数类型有返回值，lambda 的 `return` 却没写值 | `let f: func(int) -> int = func(x) { return }` |
+| `NYX2108` | struct 的函数里的 lambda 用了 `self`（同 C# 的 CS1673：lambda 可能在 struct 的值没了以后才执行）；消息建议先存进 `let` | `return func() = self.x` |
+| `NYX2109` | 函数名当值用（ADR-0017）时，没有一个重载的参数和返回类型合得上函数类型 | `let f: func(int) -> int = Math.Max` |
+| `NYX2110` | 调用 `func(...)` 类型的值时写了带名字的实参（ADR-0049：它的参数没有名字，按位置传）；C# 声明的委托不报 | `subtract(arg1 = 5, arg2 = 3)` |
 
 ## 不在语法阶段报的
 

@@ -546,6 +546,39 @@ internal sealed class BoundMethodGroup(SyntaxNode syntax, BoundExpression? recei
     public ImmutableArray<MethodSymbol> Methods { get; } = methods;
 }
 
+/// <summary>
+/// A lambda converted to a function type (ADR-0012): <c>func(e) = e.HP &gt; 0</c> as a <c>func(Enemy) -&gt; bool</c>. An
+/// expression body is bound as a block of one statement, a <c>return</c> when the function type returns a value.
+/// </summary>
+internal sealed class BoundLambda(SyntaxNode syntax, LambdaSymbol lambda, BoundBlock body, NamedTypeSymbol functionType)
+    : BoundExpression(syntax, functionType)
+{
+    public LambdaSymbol Lambda { get; } = lambda;
+
+    public BoundBlock Body { get; } = body;
+}
+
+/// <summary>
+/// A lambda passed as an argument, before overload resolution picks the parameter that gives it its type. Only in a
+/// call's pending arguments, never in a finished tree.
+/// </summary>
+internal sealed class BoundUnboundLambda(LambdaExpressionSyntax syntax) : BoundExpression(syntax, ErrorTypeSymbol.Instance)
+{
+    public new LambdaExpressionSyntax Syntax { get; } = syntax;
+}
+
+/// <summary>
+/// A function used as a value of a function type (ADR-0012, ADR-0017): <c>self.OnHit</c>, <c>Slime.Describe</c>
+/// where a <c>func(...)</c> is expected. The receiver is null for a static function.
+/// </summary>
+internal sealed class BoundFunctionValue(SyntaxNode syntax, BoundExpression? receiver, MethodSymbol method, NamedTypeSymbol functionType)
+    : BoundExpression(syntax, functionType)
+{
+    public BoundExpression? Receiver { get; } = receiver;
+
+    public MethodSymbol Method { get; } = method;
+}
+
 /// <summary>An expression that had an error, already reported. Its type is the error type, so nothing reports again.</summary>
 internal sealed class BoundBadExpression(SyntaxNode syntax, ImmutableArray<BoundNode> children) : BoundExpression(syntax, ErrorTypeSymbol.Instance)
 {
