@@ -196,7 +196,7 @@ let e: int = 7 / 2                  // 3，同 C#
 2. 整数值配小数字面量时按浮点算：期望的类型是浮点类型就用它，没有期望的类型时用 `double`。
 3. 两边都是字面量时看期望的类型。例外：整数字面量之间的 `/` 和 `%` 永远是整数运算，这样的运算出现在按浮点算的字面量表达式里是编译错误，诊断提示把一边写成小数（ADR-0038）。“按浮点算”指期望的类型是 `float`、`double`、`decimal`，或者没有期望的类型但式子里有小数字面量：`let x: float = 10 / 2`、`let y = 1 / 2 * 4.0` 都报错。期望整数类型、或者没有期望的类型且全是整数时照 C#：`let n = 1 / 2` 是 0。
 
-### 调用里的字面量（ADR-0037）
+### 调用里的字面量（ADR-0037、ADR-0051）
 
 调用 .NET 的重载时，字面量跟着有类型的实参：
 
@@ -205,11 +205,12 @@ let e: int = 7 / 2                  // 3，同 C#
 self.speed = Math.Max(self.speed, 0.5)      // Max(float, float)（C# 选 double 的那个）
 let at = Array.IndexOf(self.weights, 0.5)   // IndexOf<float>：0.5 是 float
 let same = speed.Equals(0.5)                // Equals(float)，不是 Equals(object)
-let a = Math.Max(self.wave, 0.5)            // double：没有重载能原样收下 int 又放得下 0.5
+let has = self.weights.Contains(0.5)        // Contains<float>：weights 当 IEnumerable<float> 看
+let a = Math.Max(self.wave, 0.5)            // double：int 转 float 是数值转换，第 1 步不管
 let m = Math.Max(1, 2.5)                    // double：只有字面量，用默认类型
 ```
 
-1. 先找有类型的实参（变量、字段、调用结果等）原样传进去、字面量也放得下的重载；字面量能变成数值类型时，不考虑把它装箱成 `object` 的重载。只有一个最合适的就选它，字面量取它的参数类型。
+1. 先找有类型的实参（变量、字段、调用结果等）不经过数值转换就能传进去、字面量也放得下的重载：有类型的实参可以原样传进去，也可以经过引用转换（子类到父类和接口、`array<T>` 到 `IEnumerable<T>`）和装箱（ADR-0051）；字面量能变成数值类型时，不考虑把它装箱成 `object` 的重载。只有一个最合适的就选它，字面量取它的参数类型。
 2. 找不到或者不止一个时，字面量用默认类型（`int` / `double`），按 C# 的规则选。
 3. 还是一个都不适用时，小数字面量也可以变成 `float` / `decimal`（`MathF.Sqrt(2.5)`）。
 - 泛型推断同样：类型实参由有类型的实参推出，字面量跟着它；只有字面量给出的类型实参用默认类型（`Enumerable.Repeat(0.5, 3)` 是 `double` 的序列）。
@@ -595,6 +596,30 @@ let dir = Vector3.FromAngle(radians = 0.5)
   - 被扩展的类型要是 struct（或有 `struct` 约束的 T）；class 的扩展写 `var self` 是编译错误。只写 `self` 的扩展方法不能改自己的字段。
   - C# 那边：`extension(ref Transform self)`。
 - 待定：extension 里的索引器（C# 15 已经支持，ADR-0029）。
+
+### 调用扩展（ADR-0014、ADR-0051）
+
+```nyxel
+import System.Linq
+
+let alive = enemies.Where(func(e) = e.HP > 0)   // Enumerable.Where(enemies, ...)
+list.Contains(3)                // List 自己的 Contains
+list.Contains(3, comparer)      // List 的 Contains 只收一个实参 → Enumerable.Contains
+list.Count()                    // 属性 Count 不能调用 → Enumerable.Count()
+weights.Contains(0.5)           // weights: array<float>，0.5 跟着是 float
+
+let name: string? = self.FindName()
+let span = name.AsSpan()        // 可以：AsSpan(this text: string?) 接受 null
+let n = name.Count()            // 错误：Count 的 source 不能是 null，先检查
+```
+
+- 扩展方法（C# 第一个参数带 `this` 的静态方法）和 C# 14 extension 块里的成员，`import` 了所在的命名空间后写在值后面调用：`list.Where(f)` 就是 `Enumerable.Where(list, f)`，点前面的值（接收者）是第一个实参。静态扩展成员写在类型名后面（`Vector3.FromAngle(...)`），扩展属性同属性。
+- 类型自己的成员优先，同 C#：调用时先找自己能调用的成员（函数，或函数类型的字段、属性），有适用的就用它；没有适用的，或者同名的只是普通的字段、属性，才找扩展。不调用时，自己有这个名字的成员就用它。
+- 扩展按层找，同查类型（ADR-0033）：文件所在的命名空间，往外一层层到全局，最后是 `import` 的命名空间（几个 `import` 算一层）。哪层先有适用的就用哪层，同一层里按重载决议选。`under` 起了别名的命名空间里的扩展看不见。
+- 接收者转换成第一个参数时只经过同一类型、引用转换、装箱，同 C#：`long` 的值调不了第一个参数是 `int` 的扩展。点前面的字面量用默认类型，`2.Halve()`（`this float`）是编译错误，写 `(2 as float).Halve()`。
+- `T?` 的值能调用第一个参数接受 null 的扩展（写着 `T?`，或者在没有可空标注的程序集里，ADR-0009），不接受的先检查（NYX2057）。`T` 自己有这个名字的成员时照旧要先检查。
+- C# 的 `this ref S` 扩展同 `var self` 函数：接收者要能改（ADR-0032）；`this in S` 同 `self`。给 struct 的扩展属性赋值算“改”（ADR-0044）。
+- 静态写法 `Enumerable.Where(list, f)` 照旧能写；C# 14 扩展属性的访问器（`get_X`）不能按名字调用。
 
 ## 函数类型与 lambda（ADR-0012）
 
@@ -1138,7 +1163,7 @@ class Turret : Behaviour {
 ```
 
 - `T` 一定有值，`T?` 可能为 `null`，违反是编译错误。值类型的 `int?` 就是 C# 的 `int?`，规则和引用类型的 `T?` 一样。
-- `T?` 用之前要检查：它没有成员（`int?` 的 `.Value`、`.HasValue`、`.GetValueOrDefault()` 也不能用，ADR-0041），不能传给要 `T` 的地方。
+- `T?` 用之前要检查：它没有成员（`int?` 的 `.Value`、`.HasValue`、`.GetValueOrDefault()` 也不能用，ADR-0041），不能传给要 `T` 的地方。第一个参数接受 null 的扩展可以直接调用（`name.AsSpan()`，ADR-0051，见“调用扩展”）。
 - C# 程序集的可空标注照单全收；没有标注的程序集，返回值、字段、属性当作 `T?`，参数可以接受 `null`。只管最外层：`List<Enemy>` 当作 `List<Enemy>?`，元素仍是 `Enemy`（ADR-0041）。
 - 检查后自动收窄：只对局部变量和参数；字段、属性、调用结果先存进局部变量。`match` 里的 `case not null` 和匹配过 `null` 的分支之后同样收窄（ADR-0048），见“match”。
 - 被 lambda 捕获的 `var` 局部变量不收窄（ADR-0042）：函数里只要有一个 lambda 读或写了它，它在整个函数里（lambda 里面也算）一直是声明的类型，因为 lambda 可能在检查和使用之间把它改掉。先存进 `let` 再用；`let` 和参数不能重新赋值，被捕获了也照常收窄。

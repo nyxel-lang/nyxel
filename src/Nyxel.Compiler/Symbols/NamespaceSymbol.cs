@@ -14,6 +14,7 @@ public sealed class NamespaceSymbol : Symbol
     private readonly Dictionary<string, NamespaceSymbol?> _namespaces = [];
     private readonly Dictionary<string, ImmutableArray<NamedTypeSymbol>> _metadataTypes = [];
     private readonly List<NamedTypeSymbol> _sourceTypes = [];
+    private ImmutableArray<MetadataNamedTypeSymbol> _extensionClasses;
 
     internal NamespaceSymbol(SymbolTable table, NamespaceSymbol? containingNamespace, string name, CodeAnalysis.INamespaceSymbol? metadata)
     {
@@ -62,6 +63,24 @@ public sealed class NamespaceSymbol : Symbol
             _metadataTypes.Add(name, metadataTypes);
         }
         return [.. _sourceTypes.Where(t => t.Name == name), .. metadataTypes];
+    }
+
+    /// <summary>
+    /// The static classes of the referenced assemblies in this namespace that may hold extensions (ADR-0051):
+    /// extension methods, or C# 14 extension blocks.
+    /// </summary>
+    internal ImmutableArray<MetadataNamedTypeSymbol> ExtensionClasses
+    {
+        get
+        {
+            if (_extensionClasses.IsDefault)
+            {
+                _extensionClasses = _metadata is null
+                    ? []
+                    : [.. _metadata.GetTypeMembers().Where(SymbolTable.IsExtensionClass).Select(t => _table.GetType(t)).OfType<MetadataNamedTypeSymbol>()];
+            }
+            return _extensionClasses;
+        }
     }
 
     internal NamespaceSymbol GetOrAddNamespace(string name)

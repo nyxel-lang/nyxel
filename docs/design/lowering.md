@@ -81,6 +81,7 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
 - **收窄后的读取**：Binder 给读到的局部变量、参数记上收窄后的类型，和声明的类型不同时写成强制转换：`((int)value) + 1`、`((global::Game.Pickup)other).Collect()`。引用类型从 `T?` 收窄成 `T` 是同一个 C# 类型，不写。赋值的左边用声明的类型，不转换。
 - **和 null 有关的写法**：`x == null` / `x != null` 是 `x is null` / `x is not null`（不调用重载的 `==`，ADR-0023）；`x is T` 照写；`??`、`??=`、`a ?? throw e` 照写。
 - **`?.`**：Binder 把 `a?.B.C()` 绑成“接收者 `a`”加“在一个占位的接收者上做 `.B.C()`”，降级时占位的接收者写成空，正好拼成 C# 的 `a?.B.C()`，短路的范围和 C# 一样。
+  - 占位的接收者只经过一串接收者就能走到时才这样写（`OnReceivers`）。扩展调用、扩展属性、enum 的函数把它当实参（`Enumerable.Count(a)`），C# 的 `?.` 写不出来，就先测一次、存进临时变量：`a is { } __nyxel_value1 ? (int?)global::System.Linq.Enumerable.Count<int>(__nyxel_value1) : null`，结果是值类型时转成 `T?`，另一边的 `null` 才有类型。`a` 只求值一次，短路的范围同上。没有返回值的写成一条语句 `if (a is { } __nyxel_value1) ...;`。
 - **`?? return` / `?? break` / `?? continue`**：C# 不能在表达式中间离开，所以先检查、再取值，两行都映射到这条语句：
   ```csharp
   if (!(this.FindTarget() is {} __nyxel_value1)) return;
@@ -107,6 +108,9 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
   - 局部变量改名（`PlanLocalNames`）把 lambda 体当作内层的块，lambda 的参数名也算用过的名字。C# 8 起 lambda 的参数和局部变量可以和外面后声明的同名，这样处理只会多改名。
 - **函数类型**是 `global::System.Func<...>` / `Action<...>`；调用函数类型的值写成 `f.Invoke(x)`。
 - **函数名当值**写成 `new global::System.Func<int, int>(global::Game.C.Twice)`：C# 按委托类型选重载，选的和 Binder 一样。
+- **扩展**（ADR-0014、ADR-0051）：Binder 把扩展调用绑成它本来的静态调用，接收者是第一个实参，降级照写：`list.Where(f)` 是 `global::System.Linq.Enumerable.Where<int>(list, ...)`。生成的 C# 不写 `using`，C# 不用再找一遍扩展，选中的就是 Binder 选的那个。
+  - C# 的 `this ref` 扩展，接收者前面写 `ref`（`global::Lib.Ext.Bump(ref c)`）；`this in` 不写，C# 照样按引用传或者用临时变量。
+  - C# 14 extension 块的函数用 C# 为它生成的静态方法（实例函数的那个本来就是扩展方法）；属性读写成访问器的静态方法，`global::Lib.Ext.get_Second<int>(list)`、`global::Lib.Ext.set_Stored(ref c, 3)`（`ExtensionPropertySymbol`）；静态成员同样，`global::Lib.Ext.Make<string>()`。同 Nyxel 的 enum 成员。
 - **泛型函数**（ADR-0012、ADR-0037，`Lowerer.TypeArguments`）：调用和函数名当值都写出类型实参，推断出来的也写，`global::System.Array.IndexOf<float>(weights, 0.5f)`、`global::System.Linq.Enumerable.ToList<int>`。C# 不再自己推断：字面量跟着有类型的实参推出的类型（`IndexOf<float>`）C# 推不出来，写出来就和 Binder 一致。写了类型实参，C# 只在同样个数类型参数的重载里选，选中的仍是 Binder 选的那个。
 
 ## 后端

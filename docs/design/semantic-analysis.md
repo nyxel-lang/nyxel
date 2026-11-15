@@ -74,7 +74,7 @@ Symbol（Name、Kind、ContainingSymbol、Accessibility、Locations）
   - 文件那一层是 `ImportScope`：所在命名空间和外层的类型，然后是导入的命名空间、`under` 别名，再是命名空间名；两个导入都有同一个类型时报 NYX2006。
   - 类型参数等泛型做到时再加进来。
 - 不带接收者的名字只找局部变量和参数（ADR-0008），成员一律经 `self.` 或类型名。所以类型的 Binder 只提供类型参数和嵌套类型，不提供字段和方法。
-- `x.Name` 看 `x` 是什么：命名空间里找类型和子命名空间；类型上找静态成员、enum case、嵌套类型；值上找实例成员，找不到再找导入的扩展。
+- `x.Name` 看 `x` 是什么：命名空间里找类型和子命名空间；类型上找静态成员、enum case、嵌套类型；值上找实例成员。找不到（调用时是找不到能调用的，或者自己的函数一个都不适用）再按层找扩展，类型上找 C# 14 extension 块的静态成员（ADR-0051，见“实现状态”）。
 - 同一个名字既可能是类型也可能是值时（`Slime.Killed` 里的 `Slime`），先按值找，找不到再按类型找，同 C#。
 
 ## 类型和转换
@@ -100,9 +100,10 @@ Symbol（Name、Kind、ContainingSymbol、Accessibility、Locations）
   - 第一步（M2 的第一条线）：按名字和实参个数找候选，命名实参、可选参数、隐式转换（上面那些），按“更好的转换”选出一个。没有泛型推断。
   - lambda 和函数名当实参（2026-11-14，见“实现状态”）：lambda 按每个候选的函数类型试绑定，C# 的“更好”规则比较。
   - 泛型推断（2026-11-14，见“实现状态”）：C# 规范“类型推断”一节的两阶段，lambda 的参数类型由先推出的类型实参给出、返回类型参与推断；约束不满足的重载不参与；`World.Spawn<Slime>()` 这样写出类型实参。
-  - 之后：扩展方法（经典的 `this` 静态方法和 C# 14 的 extension 块）、`params`、C# 定义的隐式转换。LINQ 写成 `list.Where(...)` 要到扩展方法这一步；现在能写成静态调用 `Enumerable.Where(list, ...)`。
+  - 扩展（2026-11-15，见“实现状态”）：接收者是第一个实参，只经过同一类型、引用转换、装箱；类型自己的函数都不适用时才找，一层命名空间一层地找。
+  - 之后：`params`、C# 定义的隐式转换（含 C# 14 数组到 `Span<T>` 的转换）。
 - 字面量实参跟着有类型的实参（ADR-0037），`Resolve` 分三步，每一步是一组“适用”的规则（`ArgumentRule`）加同一套“更好”的比较：
-  1. `LiteralsFollow`：有类型的实参只认原样传进去，字面量放得进任何装得下它的数值类型（或者按默认类型装箱）。比较时字面量变成哪种数值类型都一样好、数值类型比装箱好，其余同 C#。选出唯一一个就用它（`Math.Max(speed, 0.5)` 是 `float` 的那个）。
+  1. `LiteralsFollow`：有类型的实参不经过数值转换，原样传进去，或者经过引用转换、装箱（`Conversions.KeepsValue`，ADR-0051），字面量放得进任何装得下它的数值类型（或者按默认类型装箱）。比较时字面量变成哪种数值类型都一样好、数值类型比装箱好，其余同 C#。选出唯一一个就用它（`Math.Max(speed, 0.5)` 是 `float` 的那个）。
   2. `CSharp`：字面量按默认类型，完全是 C# 的规则（整数字面量能转成放得下它的整数类型，小数字面量是 `double`）。`Math.Max(1, 2.5)` 是 `double` 的那个，和 C# 一样。
   3. `DecimalLiterals`：第 2 步一个都不适用时，小数字面量也能转成 `float` / `decimal`（`MathF.Max(count, 0.5)`）。
   - 选定以后，字面量按参数的类型重新绑定。
@@ -199,8 +200,8 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - `Symbols/`：`Symbol` 和各种类型、成员；`SymbolTable` 包装 Roslyn 读出的元数据，管数组类型；源码符号在 `SourceSymbols.cs`；`SymbolDisplay` 用 Nyxel 的写法显示名字。
 - `Binding/`：`Declarer`（第 1 到 4 遍）、`ImportScope`、`MethodBinder`（第 5 遍，按语句、表达式、调用分文件）、`Conversions`、`FlowAnalysis`、绑定树的节点和打印。
 - `NyxelCompilation`：`Create`、`GetDiagnostics`、`EmitCSharp`、`Emit`。
-- 语义诊断 NYX2001 到 NYX2113（diagnostics.md“语义”）。
-- 测试：`BinderTests`、`SemanticErrorTests`、`NullSafetyTests`、`PropertyAndStructTests`、`EnumAndConstantTests`、`DataEnumTests`、`MatchTests`、`LambdaTests`、`GenericTests`、`OverloadResolutionTests`（30 个调用和 Roslyn 对照，`LambdaTests` 另有 16 个带 lambda 的，`GenericTests` 另有 48 个调用泛型函数的，比较选中的函数和类型实参）、`ProgramTests`。
+- 语义诊断 NYX2001 到 NYX2116（diagnostics.md“语义”）。
+- 测试：`BinderTests`、`SemanticErrorTests`、`NullSafetyTests`、`PropertyAndStructTests`、`EnumAndConstantTests`、`DataEnumTests`、`MatchTests`、`LambdaTests`、`GenericTests`、`OverloadResolutionTests`（30 个调用和 Roslyn 对照，`LambdaTests` 另有 16 个带 lambda 的，`GenericTests` 另有 48 个调用泛型函数的，`ExtensionTests` 另有 30 个调用扩展的，比较选中的函数和类型实参）、`ProgramTests`。
 
 ### 空值和收窄（2026-11-06）
 
@@ -334,13 +335,33 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - **报错**：只有一个候选，或者按实参个数、名字、lambda 的参数个数只有一个说得通的候选（`CouldBeMeant`）时，具体说哪里错：推不出来时先看 lambda 的体在已知的参数类型下有没有错，有就报那个错，没有报 NYX2111；约束不满足报 NYX2112。说得通的几个泛型函数都不满足约束时（`Enum.Parse<string>`）也报 NYX2112。
 - **降级**写出类型实参，见 lowering.md。
 
+### 扩展（2026-11-15，ADR-0014、ADR-0051）
+
+调用 .NET 的扩展：C# 的扩展方法（第一个参数带 `this` 的静态方法），和 C# 14 extension 块的成员。Nyxel 自己声明扩展还没做（NYX2001）。代码在 `MethodBinder.Extensions.cs`。
+
+- **读元数据**：`MethodSymbol.IsExtensionMethod` 读 Roslyn 的同名属性。extension 块是静态类里的嵌套类型（Roslyn 的 `IsExtension`），不当作类型（`SymbolTable.GetMember` 跳过）。块的实例函数，C# 在类上生成一个扩展方法实现它，就当作扩展方法；属性和静态函数由 `MetadataNamedTypeSymbol.GetBlockMembers` 给出（`ExtensionBlockMember`），带着块扩展的类型，写在实现它的静态方法的类型参数里（块的类型参数在前）。Roslyn 的 `AssociatedExtensionImplementation` 给的是用块的类型参数构造过的方法，要取它的 `OriginalDefinition`。属性是 `ExtensionPropertySymbol`，访问器是 C# 生成的静态方法 `get_X(接收者)`，这些方法不当作类的成员（`IsUsable`），同普通属性的访问器。
+- **在哪找**：`ImportScope.ExtensionLayers` 一层层给出命名空间：文件所在的命名空间往外到全局，最后是 `import` 的（算一层，`under` 的别名不算）。每层取 `NamespaceSymbol.ExtensionClasses`（C# 标了可能有扩展方法、或者有 extension 块的公开静态类，`SymbolTable.IsExtensionClass`）。
+- **什么时候找**（`BindMember`）：值上没有这个名字的成员；调用时同名的都不能调用（字段、属性的类型不是函数类型，`IsInvocable`），`list.Count()`。`T?` 的值：`T` 自己和 `Nullable<T>` 都没有这个名字的成员时（ADR-0041 的“没有成员”不变）。找到扩展方法时是一个 `BoundMethodGroup`，`Methods` 为空，`MayBeExtension`；值的类型自己有同名函数时 `Methods` 是它们，同样 `MayBeExtension`。
+- **调用**（`BindCall` → `BindExtensionCall`）：先在自己的函数里重载决议（`Resolve` 的 `quiet`：一个都不适用时不报，`noneApplies`），都不适用才一层层试扩展：接收者作为第一个实参（`PendingArgument.IsReceiver`）加在前面，同一套三步重载决议。接收者只能经过 `ReceiverConversion`：`Conversions.KeepsValue`（同一类型、引用转换、装箱，`string` 到 `string?`），`ref` / `in` 时要同一类型，所以 `int` 不会变成 `long` 或 `int?`，`T?` 只进得了接受 null 的参数。哪层先选出一个就是它，选不出（二义）照常报。都不适用时，有自己的函数就按它们报错，同 Roslyn。绑成 `BoundCall(接收者 null, 静态方法, 实参)`。
+- **报错**（`ReportNoExtensionApplies`）：只看接收者（`ReceiverFits`：只由它推类型实参，还开着的类型参数看值能不能是那个泛型类型）。没有一个接得住、但值去掉 `?` 就接得住时报 NYX2057；没有一个接得住报 NYX2114，要 `as` 才转得过去时给出写法；接得住的里面按 `ReportNotApplicable` 说哪个实参不对，最后一句是 NYX2116。找不到成员时，在所有引用的命名空间里找接得住这个值的同名扩展（`SymbolTable.NamespacesWithExtension`，第一次问到时读一遍），有就报 NYX2115，给出该加的 `import`。
+- **`this ref` / `this in`**：接收者可以按 `ref` / `in` 传（只有接收者，别的 `ref` 实参还不支持）。`ref` 的同 `var self` 函数，`CheckRefReceiver` 用 `CheckCanChange`（NYX2080、NYX2081）。
+- **extension 块的属性**：不调用时，一层层找块的实例属性，由接收者推出块的类型实参（`ReceiverTypeArguments`），约束不满足的不算；几个都接得住时按接收者的“更好的转换”选。绑成 `BoundPropertyAccess`。赋值同 struct 的属性（ADR-0044）；复合赋值和 `??=` 报 NYX2001。
+- **静态扩展成员**（`BindStaticExtensionMember`）：`Vector3.FromAngle(...)`、`List<int>.Make()`、`List<int>.Answer`。类型上找不到这个名字时，一层层找块的静态成员，类型按接收者的规则转换成块扩展的类型（C# 14 也是：`List<int>` 找得到 `extension(IEnumerable<int>)` 的），由它推出块的类型实参。
+- **字面量第 1 步**（ADR-0051 决策 4）：`ArgumentConversion` 的 `LiteralsFollow` 里有类型的实参也走 `KeepsValue`，所以 `weights.Contains(0.5)`、`Enumerable.Contains(weights, 0.5)` 是 `Contains<float>`。
+- 对照测试（`ExtensionTests`）在测试里编译一个 C# 库，有经典的扩展方法和 C# 14 的 extension 块；Roslyn 那边把化简成接收者形式的方法还原成静态方法（`GetConstructedReducedFrom`），块的函数换成实现它的方法比较。另有一个测试把用到块的属性、setter、静态成员、`this ref`、`?.` 的程序编译、和这个库一起在进程里运行。
+
 ## 已知限制
 
 和设计不同、或者还没做到的，随实现逐条消失：
 
 - `match` 取数据时名字和数据项名是同一组、顺序却不同的警告（ADR-0024）：编译器还没有警告。
 - 比较和区间之间的覆盖关系不算（`case < 10` 之后的 `case 5` 不报到不了），见上面“覆盖”。
-- 元数据的类型只看 public 的；嵌套类型、扩展方法、事件、`params` 的展开形式还不支持。扩展方法是泛型推断之后的下一步，在那之前 LINQ 写成静态调用 `Enumerable.Where(list, ...)`。
+- 元数据的类型只看 public 的；嵌套类型、事件、`params` 的展开形式还不支持。
+- 扩展：
+  - C# 14 起数组在点前面能转成 `Span<T>` / `ReadOnlySpan<T>`（first-class span），`weights.Contains(0.5)` 选 `MemoryExtensions.Contains`；Nyxel 还没有这种转换，选 `Enumerable.Contains`，同 C# 13，结果一样。随 C# 定义的隐式转换一起做。
+  - 扩展函数当值（`let f: func() -> bool = list.Any`，C# 对引用类型的接收者可以）报 NYX2001。
+  - C# 14 extension 块：实例函数按 C# 实现它的扩展方法处理，块的类型参数和函数自己的一起推断（C# 14 先由接收者推块的），只在少见的情况下不同；写出类型实参时要连块的一起写（`list.Map<int, string>(f)`，C# 只写函数自己的），只写函数自己的报 NYX2113。泛型块里的泛型静态函数报 NYX2001。块里的运算符、索引器不读。
+  - 扩展属性的复合赋值、`??=` 报 NYX2001。
 - 泛型推断：lambda 传给类型就是类型参数的参数（`M<T>(x: T)`，不是函数类型）时，C# 10 起用 lambda 自己的类型推断，这里推不出（NYX2111）。固定时的隐式转换还不含 C# 定义的隐式转换（随它们一起做）。元组字面量的推断随元组做。
 - `unmanaged` 约束对 .NET 的泛型 struct（`KeyValuePair<int, int>`）只看类型实参是不是 unmanaged，不看它的字段。
 - `async` lambda、`async func(...)` 类型、带 `ref` / `out` 参数的函数类型、lambda 参数上的 `ref` 和默认值报 NYX2001。enum 的函数、struct 的 `var self` 函数当值也报 NYX2001。

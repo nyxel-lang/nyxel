@@ -110,6 +110,23 @@ internal sealed class ImportScope
         return null;
     }
 
+    /// <summary>
+    /// Where extensions are looked for, layer by layer as types are (ADR-0033, ADR-0051): the file's namespace and each
+    /// one around it to the global namespace, then the imports together. A namespace imported under an alias isn't
+    /// among them, as in C#: its types and extensions are reached through the alias.
+    /// </summary>
+    public IEnumerable<ImmutableArray<NamespaceSymbol>> ExtensionLayers()
+    {
+        for (var ns = Namespace; ns != null; ns = ns.ContainingNamespace)
+        {
+            yield return [ns];
+        }
+        if (!_imports.IsEmpty)
+        {
+            yield return [.. _imports.Distinct()];
+        }
+    }
+
     /// <summary>The type a type annotation names. Problems are reported and give the error type.</summary>
     public TypeSymbol BindType(TypeSyntax syntax)
     {

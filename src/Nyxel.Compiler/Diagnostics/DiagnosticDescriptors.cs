@@ -780,6 +780,15 @@ public static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor TypeArgumentCount =
         Error("NYX2113", "There is no '{0}' that takes {1}.");
 
+    public static readonly DiagnosticDescriptor ExtensionNotForReceiver =
+        Error("NYX2114", "'{0}' is an extension of {1}, not of '{2}'{3}.");
+
+    public static readonly DiagnosticDescriptor ExtensionNotImported =
+        Error("NYX2115", "'{1}' has no member named '{0}'; there is an extension '{0}' in {2}: add 'import {3}'.");
+
+    public static readonly DiagnosticDescriptor NoMatchingExtension =
+        Error("NYX2116", "No extension '{0}' of '{1}' takes ({2}).");
+
     private static DiagnosticDescriptor Error(string id, string messageFormat) =>
         new(id, DiagnosticSeverity.Error, messageFormat);
 }

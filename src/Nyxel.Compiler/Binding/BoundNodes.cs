@@ -470,12 +470,15 @@ internal sealed class BoundIsCase(SyntaxNode syntax, BoundExpression operand, Fi
 /// and the value is null. <see cref="Access"/> is the chain with a <see cref="BoundConditionalReceiver"/> where the
 /// receiver was; its type is <c>T</c>, the access's is <c>T?</c> (or nothing for a function without a result).
 /// </summary>
-internal sealed class BoundConditionalAccess(SyntaxNode syntax, BoundExpression receiver, BoundExpression access, TypeSymbol type)
+internal sealed class BoundConditionalAccess(SyntaxNode syntax, BoundExpression receiver, BoundExpression access, BoundConditionalReceiver placeholder, TypeSymbol type)
     : BoundExpression(syntax, type)
 {
     public BoundExpression Receiver { get; } = receiver;
 
     public BoundExpression Access { get; } = access;
+
+    /// <summary>The node in <see cref="Access"/> that stands for the receiver.</summary>
+    public BoundConditionalReceiver Placeholder { get; } = placeholder;
 }
 
 /// <summary>The receiver of a <see cref="BoundConditionalAccess"/> inside its access, known not to be null.</summary>
@@ -536,14 +539,24 @@ internal sealed class BoundNamespaceExpression(SyntaxNode syntax, NamespaceSymbo
 }
 
 /// <summary>The functions a name refers to before a call picks one. Not a value.</summary>
-internal sealed class BoundMethodGroup(SyntaxNode syntax, BoundExpression? receiver, string name, ImmutableArray<MethodSymbol> methods)
+internal sealed class BoundMethodGroup(SyntaxNode syntax, BoundExpression? receiver, string name, ImmutableArray<MethodSymbol> methods,
+    ImmutableArray<TypeSymbol> typeArguments = default, bool mayBeExtension = false)
     : BoundExpression(syntax, ErrorTypeSymbol.Instance)
 {
     public BoundExpression? Receiver { get; } = receiver;
 
     public string Name { get; } = name;
 
+    /// <summary>The type's own functions by the name, with the type arguments written in place; empty when only extensions have it.</summary>
     public ImmutableArray<MethodSymbol> Methods { get; } = methods;
+
+    /// <summary>The type arguments written after the name, <c>list.Select&lt;int, string&gt;</c>.</summary>
+    public ImmutableArray<TypeSymbol> TypeArguments { get; } = typeArguments.IsDefault ? [] : typeArguments;
+
+    /// <summary>
+    /// <c>value.Name</c>: when none of <see cref="Methods"/> applies, the extensions by the name are tried (ADR-0051).
+    /// </summary>
+    public bool MayBeExtension { get; } = mayBeExtension;
 }
 
 /// <summary>

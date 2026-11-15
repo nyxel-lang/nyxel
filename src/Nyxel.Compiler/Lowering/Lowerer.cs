@@ -22,6 +22,10 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
     private int _temporaries;
     private Dictionary<LocalSymbol, string> _localNames = [];
 
+    // The value of 'a' in 'a?.Count()' written as 'a is { } t ? ... : null': the temporary each placeholder stands
+    // for (ConditionalAccessParts).
+    private readonly Dictionary<BoundConditionalReceiver, string> _conditionalValues = new(ReferenceEqualityComparer.Instance);
+
     // How 'self' is written: 'this', or the receiver of an enum's extension block.
     private string _self = "this";
 
@@ -516,8 +520,19 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 var initializer = LowerStatementValue(statement, declaration.Initializer);
                 Mapped(statement, $"{TypeName(declaration.Local.Type)} {LocalName(declaration.Local)} = {Expression(initializer)};");
                 break;
+            case BoundExpressionStatement { Expression: BoundConditionalAccess { Type.IsVoid: true } conditional } when !OnReceivers(conditional.Access):
+                // 'a?.Clear()' of an extension, which C#'s '?.' can't write: the call is a statement of its own.
+                var (test, access) = ConditionalAccessParts(conditional);
+                Mapped(statement, $"if ({test}) {access};");
+                break;
             case BoundExpressionStatement expression:
                 Mapped(statement, $"{Expression(expression.Expression)};");
+                break;
+            case BoundAssignment { Target: BoundPropertyAccess { Property: ExtensionPropertySymbol { Setter: { } setter } property } target } assignment:
+                // The setter of an extension property, called as the static method C# makes of it.
+                var newValue = Expression(LowerStatementValue(statement, assignment.Value));
+                var receiver = target.Receiver is { } owner ? $"{RefPrefix(property.ReceiverRefKind)}{Expression(owner)}, " : "";
+                Mapped(statement, $"{TypeName(setter.ContainingType)}.{Escape(setter.Name)}{TypeArguments(setter)}({receiver}{newValue});");
                 break;
             case BoundAssignment assignment:
                 var assigned = LowerStatementValue(statement, assignment.Value);
@@ -693,6 +708,7 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
     private const int RelationalPrecedence = 11;
     private const int EqualityPrecedence = 10;
     private const int CoalescePrecedence = 4;
+    private const int ConditionalPrecedence = 3;
     private const int LambdaPrecedence = 1;
 
     private string Expression(BoundExpression expression, int parentPrecedence = 0)
@@ -715,11 +731,18 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 return Narrowed(Escape(parameter.Parameter.Name), parameter.Parameter.Type, parameter.Type);
             case BoundTemporary temporary:
                 return (temporary.Name, PrimaryPrecedence);
-            case BoundConditionalReceiver:
-                // Inside the access of 'a?.B': C# writes nothing there ('a?' + '.B').
-                return ("", PrimaryPrecedence);
-            case BoundConditionalAccess conditional:
+            case BoundConditionalReceiver placeholder:
+                // Inside the access of 'a?.B': C# writes nothing there ('a?' + '.B'), or the temporary that holds 'a'.
+                return (_conditionalValues.GetValueOrDefault(placeholder, ""), PrimaryPrecedence);
+            case BoundConditionalAccess conditional when OnReceivers(conditional.Access):
                 return ($"{Expression(conditional.Receiver, PrimaryPrecedence)}?{Expression(conditional.Access)}", PrimaryPrecedence);
+            case BoundConditionalAccess conditional:
+                // 'a?.Count()' of an extension or an enum's function, which takes 'a' as an argument: C#'s '?.' can't
+                // write that, so the value is tested and kept in a temporary (lowering.md). A struct result becomes a
+                // Nullable for the null of the other branch.
+                var (valueTest, accessed) = ConditionalAccessParts(conditional);
+                var result = conditional.Type.IsValueType ? $"({TypeName(conditional.Type)}){accessed}" : accessed;
+                return ($"{valueTest} ? {result} : null", ConditionalPrecedence);
             case BoundNullCheck check:
                 // Whether the reference is null, never an overloaded == (ADR-0023).
                 return ($"{Expression(check.Operand, RelationalPrecedence + 1)} {(check.IsNull ? "is null" : "is not null")}", RelationalPrecedence);
@@ -756,6 +779,10 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 return (_self, PrimaryPrecedence);
             case BoundFieldAccess field:
                 return ($"{FieldOwner(field)}.{Escape(field.Field.Name)}", PrimaryPrecedence);
+            case BoundPropertyAccess { Property: ExtensionPropertySymbol { Getter: { } getter } extension } property:
+                // The getter of a C# extension property, called as the static method C# makes of it (ADR-0051).
+                var extendedValue = property.Receiver is { } extended ? $"{RefPrefix(extension.ReceiverRefKind)}{Expression(extended)}" : "";
+                return ($"{TypeName(getter.ContainingType)}.{Escape(getter.Name)}{TypeArguments(getter)}({extendedValue})", PrimaryPrecedence);
             case BoundPropertyAccess property when IsNyxelEnum(property.Property.ContainingType):
                 // The getter of an extension property, called as the static method C# makes of it.
                 return ($"{ExtensionsName(property.Property.ContainingType)}.get_{property.Property.Name}({(property.Receiver is { } owner ? Expression(owner) : "")})", PrimaryPrecedence);
@@ -905,7 +932,42 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
             : Receiver(field.Receiver, field.Field.ContainingType);
 
     private string Arguments(IEnumerable<BoundArgument> arguments) =>
-        string.Join(", ", arguments.Select(a => a.Name is { } name ? $"{Escape(name)}: {Expression(a.Value)}" : Expression(a.Value)));
+        string.Join(", ", arguments.Select(a => (a.Name is { } name ? $"{Escape(name)}: " : "") + RefPrefix(a.Parameter.RefKind) + Expression(a.Value)));
+
+    /// <summary>
+    /// <c>ref</c> before an argument for a <c>ref</c> parameter: only the struct before the dot of a C# <c>this ref</c>
+    /// extension so far (ADR-0051). An <c>in</c> parameter takes the value without one, as C# allows.
+    /// </summary>
+    private static string RefPrefix(RefKind refKind) => refKind == RefKind.Ref ? "ref " : "";
+
+    /// <summary>
+    /// Whether the access of <c>a?.B.C()</c> reaches the placeholder for <c>a</c> through receivers only, so that C#'s
+    /// <c>a?.B.C()</c> writes it. An extension call or an enum's function takes the value as an argument instead.
+    /// </summary>
+    private static bool OnReceivers(BoundExpression access) => access switch
+    {
+        BoundConditionalReceiver => true,
+        BoundCall { Receiver: { } receiver } call when !IsNyxelEnum(call.Method.ContainingType) => OnReceivers(receiver),
+        BoundPropertyAccess { Receiver: { } receiver, Property: not ExtensionPropertySymbol } property when !IsNyxelEnum(property.Property.ContainingType) => OnReceivers(receiver),
+        BoundFieldAccess { Receiver: { } receiver } => OnReceivers(receiver),
+        BoundIndexerAccess indexer => OnReceivers(indexer.Receiver),
+        BoundArrayAccess array => OnReceivers(array.Array),
+        _ => false,
+    };
+
+    /// <summary>
+    /// <c>a?.Count()</c> as the test <c>a is { } t</c> and the access with <c>t</c> for the placeholder. The value is
+    /// computed once, as C#'s <c>?.</c> does; a narrowed local is tested as its declared type, as for <c>?.</c>.
+    /// </summary>
+    private (string Test, string Access) ConditionalAccessParts(BoundConditionalAccess conditional)
+    {
+        var temporary = Temporary("value");
+        var test = $"{Expression(conditional.Receiver, RelationalPrecedence + 1)} is {{ }} {temporary}";
+        _conditionalValues[conditional.Placeholder] = temporary;
+        var access = Expression(conditional.Access);
+        _conditionalValues.Remove(conditional.Placeholder);
+        return (test, access);
+    }
 
     /// <summary><c>new int[n]</c>; for an array of arrays the lengths go to the outermost one: <c>new int[n][]</c>.</summary>
     private string ArrayCreation(BoundArrayCreation array)

@@ -117,6 +117,11 @@ internal sealed partial class MethodBinder
             }
             return new BoundAssignment(syntax, target, assignable ? Convert(value, target.Type, syntax.Value) : value);
         }
+        if (target is BoundPropertyAccess { Property: ExtensionPropertySymbol })
+        {
+            // It would read the property and set it, calling two static methods with the receiver.
+            return new BoundExpressionStatement(syntax, NotSupported(syntax.OperatorToken, $"'{syntax.OperatorToken.Text}' on an extension property"));
+        }
         if (syntax.OperatorToken.Kind == SyntaxKind.QuestionQuestionEqualsToken)
         {
             return BindCoalesceAssignment(syntax, target, assignable);

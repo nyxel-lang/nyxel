@@ -303,6 +303,9 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2111` | 泛型函数的类型实参从实参推不出来（同 C# 的 CS0411）；消息给出写类型实参的写法。lambda 的体用已经推出的参数类型绑定有错时，报的是那个错 | `Array.Empty()` |
 | `NYX2112` | 类型实参不满足约束（`class`、`struct`、`unmanaged`、`new()`、基类和接口，同 C# 的 CS0452、CS0453、CS0310、CS0311 等）；或者是 `T?`，而约束排除了 null（ADR-0031，C# 只警告 CS8631） | `Enum.Parse<string>("a")` |
 | `NYX2113` | 名字后面写的类型实参个数，没有一个同名的泛型函数对得上（同 C# 的 CS0305），或者写在了不是函数的成员上 | `Array.Empty<int, int>()` |
+| `NYX2114` | 看得见的同名扩展都不是给点前面这个值的类型的（ADR-0051，同 C# 的 CS1929）：接收者只原样、当基类或接口、装箱传进去，不转成别的数值类型，也不包装成 `T?`；要 `as` 才转得过去时，消息给出写法 | `let n: long = 5` 后 `n.Twice()`（`Twice(this int)`）：写 `(n as int).Twice()` |
+| `NYX2115` | 类型没有这个成员，没导入的命名空间里有接得住这个值的同名扩展（ADR-0051）；消息给出该加的 `import` | 没写 `import System.Linq` 就用 `list.Where(...)` |
+| `NYX2116` | 有给这个类型的同名扩展，但没有一个接受这些实参（同 NYX2013，消息里点前面的值单独说） | `list.Where(5)` |
 
 ## 不在语法阶段报的
 

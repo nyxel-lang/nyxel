@@ -281,7 +281,8 @@ internal sealed partial class MethodBinder
             return Bad(syntax, receiver);
         }
         var before = _flow;
-        _conditionalReceivers.Add(conditional, new BoundConditionalReceiver(conditional.Expression, receiver.Type.NonNullable));
+        var placeholder = new BoundConditionalReceiver(conditional.Expression, receiver.Type.NonNullable);
+        _conditionalReceivers.Add(conditional, placeholder);
         var access = BindExpression(syntax, null);
         _conditionalReceivers.Remove(conditional);
         // The rest of the chain may not run, so what it narrowed doesn't hold afterwards.
@@ -291,7 +292,7 @@ internal sealed partial class MethodBinder
             return access.HasErrors ? Bad(syntax, receiver, access) : access;
         }
         var type = access.Type.IsVoid ? access.Type : _context.Table.GetNullableType(access.Type);
-        return new BoundConditionalAccess(syntax, receiver, access, type);
+        return new BoundConditionalAccess(syntax, receiver, access, placeholder, type);
     }
 
     // ?? ---------------------------------------------------------------------------------------------------------

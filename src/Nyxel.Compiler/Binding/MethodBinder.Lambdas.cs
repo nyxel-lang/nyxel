@@ -355,6 +355,10 @@ internal sealed partial class MethodBinder
             Report(DiagnosticDescriptors.FunctionIsNotValue, syntax, group.Name);
             return Bad(syntax);
         }
+        if (group.Methods.IsEmpty)
+        {
+            return NotSupported(syntax, "An extension function as a value");
+        }
         if (FunctionValueTarget(group, invoke) is not { } method)
         {
             Report(DiagnosticDescriptors.NoOverloadForFunctionType, syntax, group.Name, SymbolDisplay.FormatType(functionType));

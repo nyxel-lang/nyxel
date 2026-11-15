@@ -16,6 +16,7 @@ internal sealed class SymbolTable
     private readonly Dictionary<(TypeSymbol Element, int Rank), ArrayTypeSymbol> _arrays = [];
     private readonly Dictionary<TypeSymbol, NullableTypeSymbol> _nullables = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<CodeAnalysis.INamespaceSymbol, NamespaceSymbol> _namespaces = new(CodeAnalysis.SymbolEqualityComparer.Default);
+    private Dictionary<string, List<CodeAnalysis.INamespaceSymbol>>? _extensionNamespaces;
 
     public SymbolTable(CSharpCompilation references)
     {
@@ -156,6 +157,51 @@ internal sealed class SymbolTable
         return result;
     }
 
+    /// <summary>
+    /// The namespaces of the references with a static class that has an extension named <paramref name="name"/>: an
+    /// extension method, or a member of a C# 14 extension block. For saying which <c>import</c> is missing; the first
+    /// time it is asked, every namespace is read.
+    /// </summary>
+    public ImmutableArray<NamespaceSymbol> NamespacesWithExtension(string name)
+    {
+        if (_extensionNamespaces is null)
+        {
+            _extensionNamespaces = [];
+            var pending = new Stack<CodeAnalysis.INamespaceSymbol>([References.GlobalNamespace]);
+            while (pending.TryPop(out var ns))
+            {
+                foreach (var child in ns.GetNamespaceMembers())
+                {
+                    pending.Push(child);
+                }
+                foreach (var type in ns.GetTypeMembers().Where(IsExtensionClass))
+                {
+                    var names = type.MemberNames.Concat(type.GetTypeMembers().Where(t => t.IsExtension).SelectMany(t => t.MemberNames));
+                    foreach (var member in names.Distinct())
+                    {
+                        if (!_extensionNamespaces.TryGetValue(member, out var namespaces))
+                        {
+                            _extensionNamespaces[member] = namespaces = [];
+                        }
+                        if (!namespaces.Contains(ns, CodeAnalysis.SymbolEqualityComparer.Default))
+                        {
+                            namespaces.Add(ns);
+                        }
+                    }
+                }
+            }
+        }
+        return _extensionNamespaces.TryGetValue(name, out var found) ? [.. found.Select(GetNamespace)] : [];
+    }
+
+    /// <summary>
+    /// A public static class that may hold extensions: extension methods (C# marks the class) or C# 14 extension
+    /// blocks. C# only allows them in classes that aren't generic or nested.
+    /// </summary>
+    internal static bool IsExtensionClass(CodeAnalysis.INamedTypeSymbol type) =>
+        type is { IsStatic: true, Arity: 0, ContainingType: null, DeclaredAccessibility: CodeAnalysis.Accessibility.Public }
+        && (type.MightContainExtensionMethods || type.GetTypeMembers().Any(t => t.IsExtension));
+
     /// <summary>A member Nyxel code can use, or null: accessors, events and members with unusable types are left out.</summary>
     public Symbol? GetMember(CodeAnalysis.ISymbol member)
     {
@@ -170,6 +216,8 @@ internal sealed class SymbolTable
                 Wrap(method, () => Usable(new MetadataMethodSymbol(this, method))),
             CodeAnalysis.IFieldSymbol field => Wrap(field, () => Usable(new MetadataFieldSymbol(this, field))),
             CodeAnalysis.IPropertySymbol property => Wrap(property, () => Usable(new MetadataPropertySymbol(this, property))),
+            // A C# 14 extension block is no type to Nyxel: its members are found as extensions (ADR-0051).
+            CodeAnalysis.INamedTypeSymbol { IsExtension: true } => null,
             CodeAnalysis.INamedTypeSymbol type => GetType(type) as NamedTypeSymbol,
             _ => null,
         };
@@ -219,6 +267,8 @@ internal sealed class MetadataNamedTypeSymbol(SymbolTable table, CodeAnalysis.IN
     private readonly Dictionary<string, ImmutableArray<Symbol>> _membersByName = [];
     private ImmutableArray<Symbol> _members;
     private ImmutableArray<TypeParameterSymbol> _typeParameters;
+    private Dictionary<string, ImmutableArray<ExtensionBlockMember>>? _blockMembers;
+    private HashSet<CodeAnalysis.IMethodSymbol>? _accessorImplementations;
 
     public CodeAnalysis.INamedTypeSymbol RoslynSymbol => type;
 
@@ -270,7 +320,7 @@ internal sealed class MetadataNamedTypeSymbol(SymbolTable table, CodeAnalysis.IN
     {
         if (_members.IsDefault)
         {
-            _members = [.. type.GetMembers().Select(table.GetMember).OfType<Symbol>()];
+            _members = [.. type.GetMembers().Where(IsUsable).Select(table.GetMember).OfType<Symbol>()];
         }
         return _members;
     }
@@ -279,11 +329,120 @@ internal sealed class MetadataNamedTypeSymbol(SymbolTable table, CodeAnalysis.IN
     {
         if (!_membersByName.TryGetValue(name, out var members))
         {
-            members = [.. type.GetMembers(name).Select(table.GetMember).OfType<Symbol>()];
+            members = [.. type.GetMembers(name).Where(IsUsable).Select(table.GetMember).OfType<Symbol>()];
             _membersByName.Add(name, members);
         }
         return members;
     }
+
+    /// <summary>
+    /// The properties and static functions named <paramref name="name"/> of the C# 14 extension blocks in this static
+    /// class (ADR-0051). Their instance functions aren't here: C# makes each an extension method of the class, which
+    /// is found as one.
+    /// </summary>
+    internal ImmutableArray<ExtensionBlockMember> GetBlockMembers(string name)
+    {
+        ReadBlocks();
+        return _blockMembers!.TryGetValue(name, out var members) ? members : [];
+    }
+
+    /// <summary>
+    /// The accessors of an extension property are static methods of the class to C# (<c>get_Second(list)</c>); to
+    /// Nyxel they belong to the property, as the accessors of any property do (ADR-0051).
+    /// </summary>
+    private bool IsUsable(CodeAnalysis.ISymbol member)
+    {
+        if (member is not CodeAnalysis.IMethodSymbol method || !type.IsStatic)
+        {
+            return true;
+        }
+        ReadBlocks();
+        return !_accessorImplementations!.Contains(method);
+    }
+
+    private void ReadBlocks()
+    {
+        if (_blockMembers is not null)
+        {
+            return;
+        }
+        var members = new Dictionary<string, List<ExtensionBlockMember>>();
+        _accessorImplementations = new(CodeAnalysis.SymbolEqualityComparer.Default);
+        foreach (var block in type.IsStatic ? type.GetTypeMembers().Where(t => t.IsExtension && t.ExtensionParameter is not null) : [])
+        {
+            foreach (var member in block.GetMembers())
+            {
+                switch (member)
+                {
+                    case CodeAnalysis.IPropertySymbol property:
+                        // Roslyn gives the implementation constructed with the block's type parameters; the method itself
+                        // is the definition, in its own.
+                        var (getter, setter) = (property.GetMethod?.AssociatedExtensionImplementation?.OriginalDefinition, property.SetMethod?.AssociatedExtensionImplementation?.OriginalDefinition);
+                        _accessorImplementations.UnionWith(new[] { getter, setter }.OfType<CodeAnalysis.IMethodSymbol>());
+                        if (property.IsIndexer || property.DeclaredAccessibility != CodeAnalysis.Accessibility.Public)
+                        {
+                            break;
+                        }
+                        var get = getter is not null && property.GetMethod!.DeclaredAccessibility == CodeAnalysis.Accessibility.Public ? table.GetMember(getter) as MethodSymbol : null;
+                        var set = setter is not null ? table.GetMember(setter) as MethodSymbol : null;
+                        if ((get ?? set) is not { } accessor)
+                        {
+                            break;
+                        }
+                        var setterAccessibility = SymbolTable.ToAccessibility(property.SetMethod?.DeclaredAccessibility ?? CodeAnalysis.Accessibility.Private);
+                        var extended = property.IsStatic ? ExtendedType(block, accessor) : accessor.Parameters[0].Type;
+                        Add(property.Name, new(new ExtensionPropertySymbol(property.Name, property.IsStatic, get, set, setterAccessibility), extended, block.Arity));
+                        break;
+                    case CodeAnalysis.IMethodSymbol { IsStatic: true, MethodKind: CodeAnalysis.MethodKind.Ordinary, DeclaredAccessibility: CodeAnalysis.Accessibility.Public } function
+                        when function.AssociatedExtensionImplementation?.OriginalDefinition is { } implementation && table.GetMember(implementation) is MethodSymbol method:
+                        Add(function.Name, new(method, ExtendedType(block, method), block.Arity));
+                        break;
+                }
+            }
+        }
+        _blockMembers = members.ToDictionary(pair => pair.Key, pair => pair.Value.ToImmutableArray());
+
+        void Add(string name, ExtensionBlockMember member)
+        {
+            if (!members.TryGetValue(name, out var list))
+            {
+                members[name] = list = [];
+            }
+            list.Add(member);
+        }
+    }
+
+    /// <summary>
+    /// The type a block extends, for a static member, which has no receiver parameter: written in the type parameters
+    /// of the method that implements the member, whose first ones are the block's.
+    /// </summary>
+    private TypeSymbol ExtendedType(CodeAnalysis.INamedTypeSymbol block, MethodSymbol implementation)
+    {
+        var extended = table.GetMemberType(block.ExtensionParameter!.Type);
+        if (block.Arity == 0)
+        {
+            return extended;
+        }
+        var blockParameters = block.TypeParameters.Select(p => (TypeParameterSymbol)table.GetType(p)).ToImmutableArray();
+        return new TypeMap(blockParameters, [.. implementation.TypeParameters.Take(block.Arity)]).Substitute(extended);
+    }
+}
+
+/// <summary>
+/// A property or static function of a C# 14 extension block (ADR-0051), with the type the block extends. The member
+/// is an <see cref="ExtensionPropertySymbol"/>, or the static method C# implements a static function with. The
+/// extended type is written in that method's type parameters (an accessor's, for a property), whose first
+/// <see cref="BlockArity"/> are the block's own.
+/// </summary>
+internal sealed record ExtensionBlockMember(Symbol Member, TypeSymbol ExtendedType, int BlockArity)
+{
+    public bool IsStatic => Member is not ExtensionPropertySymbol { IsStatic: false };
+
+    /// <summary>The method that carries the block's type parameters: the static function, or an accessor.</summary>
+    public MethodSymbol Implementation => Member as MethodSymbol ?? ((ExtensionPropertySymbol)Member).Getter ?? ((ExtensionPropertySymbol)Member).Setter!;
+
+    /// <summary>The block's type parameters, as the implementing method's first ones.</summary>
+    public ImmutableArray<TypeParameterSymbol> BlockTypeParameters => [.. Implementation.TypeParameters.Take(BlockArity)];
 }
 
 internal sealed class MetadataTypeParameterSymbol(SymbolTable table, CodeAnalysis.ITypeParameterSymbol parameter) : TypeParameterSymbol
@@ -382,6 +541,8 @@ internal sealed class MetadataMethodSymbol(SymbolTable table, CodeAnalysis.IMeth
 
     public override MethodSymbol? OverriddenMethod =>
         method.OverriddenMethod is { } overridden ? table.GetMember(overridden.OriginalDefinition) as MethodSymbol : null;
+
+    public override bool IsExtensionMethod => method.IsExtensionMethod;
 }
 
 internal sealed class MetadataParameterSymbol(SymbolTable table, CodeAnalysis.IParameterSymbol parameter, Symbol containingSymbol) : ParameterSymbol

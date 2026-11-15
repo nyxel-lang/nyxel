@@ -75,5 +75,6 @@
 | [0048](decisions/0048-match-details.md) | `match` 的细节：到不了的分支是错误（同 C#）；`bool` 列出 `true`、`false` 就够；enum 的 case 只写名字；取出的数据是 `let`；当值用时的类型（期望的类型，否则共同类型，数字跟着它）；`case not null` 收窄，匹配过 null 的分支之后也收窄；改了 ADR-0009 |
 | [0049](decisions/0049-function-values-positional-arguments.md) | 调用 `func(...)` 类型的值只按位置传实参：它的参数没有名字（.NET 起的 `arg1`、`arg2` 和 lambda 的参数名都不算）；C# 声明的委托照旧能带名字 |
 | [0050](decisions/0050-lambda-written-types-exact.md) | lambda 写出的参数类型、返回类型和函数类型完全一样，`?` 也算（`func(s: string)` 不能当 `func(string?)` 用）；不写就取函数类型的 |
+| [0051](decisions/0051-extension-calls-receivers-literal-conversions.md) | 调用扩展：`T?` 的值能调第一个参数接受 null 的扩展；类型自己的函数都不适用才找扩展、按命名空间分层找，同 C#；接收者不做数值转换，点前面的字面量用默认类型；字面量第 1 步里有类型的实参可以经过引用转换和装箱（修订 ADR-0037） |
 
 新建决策：`./tools/new-adr.ps1 <slug>`。

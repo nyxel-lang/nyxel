@@ -1,6 +1,6 @@
 # ADR-0037: 调用里的字面量跟着有类型的实参
 
-- 状态：已接受（2026-11-04 修订）
+- 状态：已接受（2026-11-15 修订）
 - 日期：2026-11-02
 
 ## 背景
@@ -27,8 +27,8 @@ C# 程序员写 `0.5f` 避开这些；Nyxel 没有后缀（ADR-0007），只能�
 
 **选重载时，数值字面量跟着有类型的实参**（补充 ADR-0007 决策 3、ADR-0013 决策 3）。“字面量”指只由数值字面量组成的表达式，包括 `-0.5`、`1.0 / 2`（ADR-0013；整数字面量相除跟着 `float` 实参是编译错误，ADR-0038）；“有类型的实参”是其余的实参：变量、字段、属性、调用的结果等。
 
-1. **先找有类型的实参原样传进去、字面量也放得下的重载**：
-   - 原样传进去：参数的类型和实参的类型完全相同，不经过任何转换。
+1. **先找有类型的实参不经过数值转换就能传进去、字面量也放得下的重载**：
+   - 不经过数值转换：参数的类型和实参的类型相同，或者只经过引用转换（子类到父类和接口、协变逆变、`array<T>` 到 `IEnumerable<T>`）、装箱（值类型当 `object` 或接口），这两种都不改变数值的类型（ADR-0051）。`int` 实参要转成 `float` 的重载这一步不考虑。
    - 放得下：整数字面量放得进任何装得下它的数值类型，小数字面量放得进 `float`、`double`、`decimal`（值超出范围的不算）；也可以按自己的默认类型装箱成 `object` 或接口。
    - 有的重载能让字面量都变成数值类型时，把字面量装箱的那些不考虑。
    - 剩下的里面只有一个最合适的，就选它，字面量取它的参数类型。比较时字面量变成哪种数值类型都一样好；两个重载只差在可选参数上时，同 C#，不用默认值的那个更好。
@@ -41,11 +41,12 @@ self.t = Math.Clamp(self.t, 0.0, 1.0)       // Clamp(float, float, float)
 let at = Array.IndexOf(self.weights, 0.5)   // IndexOf<float>(float[], float)
 let same = speed.Equals(0.5)                // Equals(float)
 let order = speed.CompareTo(0.5)            // CompareTo(float)
+let has = Enumerable.Contains(self.weights, 0.5)   // Contains<float>：weights 当 IEnumerable<float> 看（ADR-0051）
 let r = MathF.Sqrt(2.5)                     // 只有 Sqrt(float)
 let b = Math.Max(level, 1)                  // level 是 byte：Max(byte, byte)，C# 报二义性
 
 // 和 C# 一样：
-let a = Math.Max(self.wave, 0.5)            // wave 是 int：没有重载能原样收下 int 又放得下 0.5 → 第 2 步，double
+let a = Math.Max(self.wave, 0.5)            // wave 是 int：没有重载能不经过数值转换收下 int 又放得下 0.5 → 第 2 步，double
 let m = Math.Max(1, 2.5)                    // 只有字面量，float / double / decimal 都行 → 第 2 步，double
 Console.WriteLine(0.5)                      // 同上，WriteLine(double)
 let c = Math.Max(speed, 1)                  // Max(float, float)，C# 也是
@@ -61,7 +62,8 @@ let c = Math.Max(speed, 1)                  // Max(float, float)，C# 也是
 - **照 C#**（原来的过渡做法）：C# 能编过的调用选的和 C# 完全一样，不用另学规则。但背景里的五行都有问题，后三行是不报错、悄悄出错的坑；Agent 照 C# 写了 `0.5f`，按诊断删掉后缀（ADR-0007），选中的就悄悄换成了另一个重载。
 - **期望的类型也参与**（Swift 式）：`let m: float = Math.Max(1, 2.5)` 选 `float` 版本，`self.speed = Math.Max(self.wave, 0.5)` 也是。但同一个调用放的位置不同选的重载就不同，ADR-0013 没让期望的类型传给所有字面量也是这个原因；C# 从不按返回类型选重载，读者和 Agent 都想不到。
 - **有分歧就报错**：B 和 C# 选的不一样时报错，要求写 `0.5 as float` 或 `self.speed as double`。没有新的选择规则，但最常见的 `Math.Max(self.speed, 0.5)` 每次都报错，修法人人一样，是样板代码。
-- **第 1 步按 C# 的“更好的转换”比较有类型的实参**，不要求原样传进去：能覆盖 `Enemy` 传给 `Actor` 参数这种情况，但结果难以预料。比如 `int` 实参和小数字面量：只有 `float` / `double` 两个重载时，C# 认为 `int` 转 `float` 更好，选 `float`；再多一个 `decimal` 重载，`float` 和 `decimal` 分不出好坏，退回第 2 步变成 `double`。“原样传进去”这条好说清楚，需要转换的实参退回按 C# 选。
+- **第 1 步按 C# 的“更好的转换”比较有类型的实参**，不要求原样传进去：能覆盖 `Enemy` 传给 `Actor` 参数这种情况，但结果难以预料。比如 `int` 实参和小数字面量：只有 `float` / `double` 两个重载时，C# 认为 `int` 转 `float` 更好，选 `float`；再多一个 `decimal` 重载，`float` 和 `decimal` 分不出好坏，退回第 2 步变成 `double`。“不经过数值转换”这条好说清楚，需要数值转换的实参退回按 C# 选。
+- **有类型的实参原样传进去**（2026-11-15 之前的第 1 步）：参数类型和实参类型完全相同，不经过任何转换。最好说清楚，但引用转换也一起排除了：`Enumerable.Contains(weights, 0.5)` 第 1 步不适用，第 2 步按 C# 推不出 `T`，`Array.IndexOf(weights, 0.5)` 却能编过；LINQ 的接收者几乎都要从 `List<T>`、`array<T>` 转成 `IEnumerable<T>`，有了扩展方法以后 `weights.Contains(0.5)` 也是这样。引用转换和装箱不改变数值的类型，放进第 1 步不会带回这里要排除的情况，改成允许（ADR-0051）。
 
 ## 后果
 
@@ -72,3 +74,4 @@ let c = Math.Max(speed, 1)                  // Max(float, float)，C# 也是
 ## 修订记录
 
 - 2026-11-04：“字面量”的例子由 `1 / 2` 改为 `1.0 / 2`，整数字面量相除放在浮点位置是编译错误，见 ADR-0038。
+- 2026-11-15：第 1 步里有类型的实参可以经过引用转换和装箱，不再要求原样（决策 1），见 ADR-0051。

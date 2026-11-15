@@ -52,6 +52,17 @@ internal static class Conversions
     }
 
     /// <summary>
+    /// Whether an implicit conversion leaves the value as it is, only seen as another type: the same type, a reference
+    /// conversion (to a base type or interface, through variance, <c>string</c> to <c>string?</c>) or boxing. Not a
+    /// numeric conversion, and a struct isn't wrapped in a <c>Nullable</c>. C# takes only these for the value before
+    /// the dot of an extension, and they are the ones a typed argument may go through while a literal follows it
+    /// (ADR-0037, ADR-0051).
+    /// </summary>
+    public static bool KeepsValue(ConversionKind? conversion, TypeSymbol to) =>
+        conversion is ConversionKind.Identity or ConversionKind.ImplicitReference or ConversionKind.Boxing
+        || (conversion == ConversionKind.ImplicitNullable && to.IsReferenceType);
+
+    /// <summary>
     /// The conversions <c>as</c> makes beyond the implicit ones (ADR-0014): between numeric types, and between an
     /// enum and a whole number.
     /// </summary>

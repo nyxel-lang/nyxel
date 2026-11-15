@@ -456,6 +456,7 @@ internal sealed partial class MethodBinder
         }
         var name = syntax.Name.Identifier.Text;
         var typeArguments = syntax.Name is GenericNameSyntax generic ? [.. generic.TypeArgumentList.Arguments.Select(_scope.BindType)] : ImmutableArray<TypeSymbol>.Empty;
+        var invoked = syntax.Parent is InvocationExpressionSyntax invocation && ReferenceEquals(invocation.Expression, syntax);
         switch (receiver)
         {
             case BoundNamespaceExpression ns:
@@ -475,7 +476,7 @@ internal sealed partial class MethodBinder
             case { HasErrors: true }:
                 return Bad(syntax, receiver);
             case BoundTypeExpression typeReceiver:
-                return BindMember(syntax, typeReceiver, name, typeArguments, onType: true);
+                return BindMember(syntax, typeReceiver, name, typeArguments, onType: true, invoked);
             case { Type.IsVoid: true }:
                 ReportNoValue(receiver);
                 return Bad(syntax);
@@ -486,24 +487,46 @@ internal sealed partial class MethodBinder
                 Report(DiagnosticDescriptors.MemberNotFound, syntax.Name, name, "null");
                 return Bad(syntax, receiver);
             case { Type.IsNullable: true }:
+                // A T? has no members (ADR-0041), but an extension whose first parameter takes null can be called on
+                // it (ADR-0051). The members of an int? are those of the int and of Nullable<int> (.Value).
+                if (LookupMembers(receiver.Type.NonNullable, name).IsEmpty
+                    && !(receiver.Type.IsValueType && _context.GetSpecialType(SpecialType.System_Nullable_T).GetMembers(name).Any())
+                    && BindExtensionMember(syntax, receiver, name, typeArguments, onType: false, invoked) is { } extension)
+                {
+                    return extension;
+                }
                 ReportMaybeNull(receiver, syntax.Expression, suggestConditional: true);
                 return Bad(syntax, receiver);
             default:
-                return BindMember(syntax, receiver, name, typeArguments, onType: false);
+                return BindMember(syntax, receiver, name, typeArguments, onType: false, invoked);
         }
     }
 
     /// <summary>
     /// <c>Type.Name</c> (static members, nested types) or <c>value.Name</c> (instance members). Type arguments written
     /// on a function's name (<c>Array.Empty&lt;int&gt;</c>) leave the generic functions with that many type parameters,
-    /// with them in place.
+    /// with them in place. Without a member by the name the extensions are looked at, and so they are for a call
+    /// (<paramref name="invoked"/>) when no member by the name can be called (ADR-0051).
     /// </summary>
-    private BoundExpression BindMember(MemberAccessExpressionSyntax syntax, BoundExpression receiver, string name, ImmutableArray<TypeSymbol> typeArguments, bool onType)
+    private BoundExpression BindMember(MemberAccessExpressionSyntax syntax, BoundExpression receiver, string name, ImmutableArray<TypeSymbol> typeArguments, bool onType, bool invoked)
     {
         var members = LookupMembers(receiver.Type, name);
+        // C# calls past a field or property that isn't a function: list.Count() is Enumerable.Count(list).
+        if (invoked && !onType && !members.IsEmpty && !members.Any(IsInvocable) && ExtensionMethodLayers(name).Any())
+        {
+            members = [];
+        }
         if (members.Length == 0)
         {
+            if (BindExtensionMember(syntax, receiver, name, typeArguments, onType, invoked) is { } extension)
+            {
+                return extension;
+            }
             if (!onType && ReportCaseDataAsMember(syntax, receiver.Type, name))
+            {
+                return Bad(syntax, receiver);
+            }
+            if (ReportMissingImport(syntax, receiver, name, onType))
             {
                 return Bad(syntax, receiver);
             }
@@ -527,7 +550,7 @@ internal sealed partial class MethodBinder
                 }
                 methods = [.. methods.Select(m => m.Construct(typeArguments))];
             }
-            return new BoundMethodGroup(syntax, receiver, name, methods);
+            return new BoundMethodGroup(syntax, receiver, name, methods, typeArguments, mayBeExtension: !onType);
         }
         if (typeArguments.Length > 0 && members[0] is not NamedTypeSymbol)
         {

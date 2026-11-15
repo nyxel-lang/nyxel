@@ -12,9 +12,10 @@ internal sealed partial class MethodBinder
     /// <summary>
     /// An argument before overload resolution. A number-only argument is bound with its natural type for now and
     /// again with the chosen parameter's type afterwards, since the parameter decides its type (ADR-0013). So is a
-    /// lambda or a function name (<see cref="IsFunction"/>): the parameter's function type gives it its meaning.
+    /// lambda or a function name (<see cref="IsFunction"/>): the parameter's function type gives it its meaning. The
+    /// value before the dot of an extension call is the first argument (<see cref="IsReceiver"/>, ADR-0051).
     /// </summary>
-    private sealed record PendingArgument(ArgumentSyntax Syntax, string? Name, BoundExpression Value, bool IsLiteral)
+    private sealed record PendingArgument(ExpressionSyntax Expression, NameEqualsSyntax? NameEquals, string? Name, BoundExpression Value, bool IsLiteral, bool IsReceiver = false)
     {
         /// <summary>A lambda (<see cref="BoundUnboundLambda"/>) or a function name (<see cref="BoundMethodGroup"/>).</summary>
         public bool IsFunction => Value is BoundUnboundLambda or BoundMethodGroup;
@@ -29,7 +30,7 @@ internal sealed partial class MethodBinder
         {
             if (argument.RefKindKeyword is { } refKind)
             {
-                arguments.Add(new PendingArgument(argument, null, NotSupported(refKind, $"'{refKind.Text}' arguments"), false));
+                arguments.Add(new PendingArgument(argument.Expression, argument.NameEquals, null, NotSupported(refKind, $"'{refKind.Text}' arguments"), false));
                 continue;
             }
             var name = argument.NameEquals?.Name.Identifier is { IsMissing: false } identifier ? identifier.Text : null;
@@ -48,7 +49,7 @@ internal sealed partial class MethodBinder
                 var bound = BindExpression(argument.Expression, null);
                 value = bound is BoundMethodGroup ? bound : CheckValue(bound, argument.Expression, null);
             }
-            arguments.Add(new PendingArgument(argument, name, value, isLiteral));
+            arguments.Add(new PendingArgument(argument.Expression, argument.NameEquals, name, value, isLiteral));
         }
         return arguments.ToImmutable();
     }
@@ -93,7 +94,7 @@ internal sealed partial class MethodBinder
         }
         if (SymbolTable.IsFunctionType(function.Type.NonNullable) && arguments.FirstOrDefault(a => a.Name is not null) is { } named)
         {
-            Report(DiagnosticDescriptors.NamedArgumentToFunctionValue, named.Syntax.NameEquals!, SymbolDisplay.FormatType(function.Type.NonNullable), named.Name!);
+            Report(DiagnosticDescriptors.NamedArgumentToFunctionValue, named.NameEquals!, SymbolDisplay.FormatType(function.Type.NonNullable), named.Name!);
             return Bad(syntax, function);
         }
         if (function.Type.IsNullable)
@@ -110,13 +111,31 @@ internal sealed partial class MethodBinder
         return resolved is null ? Bad(syntax, function) : new BoundCall(syntax, function, invoke, resolved.Arguments);
     }
 
+    /// <summary>
+    /// A call of a function by name. On a value, the type's own functions come first; when none of them applies, the
+    /// extensions are tried, as in C# (ADR-0051), and when none of those does either, what is wrong is said about the
+    /// type's own.
+    /// </summary>
     private BoundExpression BindCall(InvocationExpressionSyntax syntax, BoundMethodGroup group, ImmutableArray<PendingArgument> arguments)
     {
         if (arguments.Any(a => a.HasErrors))
         {
             return Bad(syntax);
         }
-        var resolved = Resolve(syntax, group.Name, group.Methods.CastArray<Symbol>(), arguments);
+        if (group.Methods.IsEmpty)
+        {
+            return BindExtensionCall(syntax, group, arguments, reportIfNone: true) ?? Bad(syntax);
+        }
+        var resolved = Resolve(syntax, group.Name, group.Methods.CastArray<Symbol>(), arguments, quiet: group.MayBeExtension, out var noneApplies);
+        if (resolved is null && noneApplies && group.MayBeExtension)
+        {
+            if (BindExtensionCall(syntax, group, arguments, reportIfNone: false) is { } extension)
+            {
+                return extension;
+            }
+            Resolve(syntax, group.Name, group.Methods.CastArray<Symbol>(), arguments);
+            return Bad(syntax);
+        }
         if (resolved is not { Member: MethodSymbol method } result)
         {
             return Bad(syntax);
@@ -176,9 +195,9 @@ internal sealed partial class MethodBinder
             }
             if (arguments.FirstOrDefault(a => a.IsFunction) is { } function)
             {
-                return NotSupported(function.Syntax, "A function for the elements of an array");
+                return NotSupported(function.Expression, "A function for the elements of an array");
             }
-            var lengths = arguments.Select(a => Convert(a.IsLiteral ? BindLiteralOnly(a.Syntax.Expression, _context.Int) : a.Value, _context.Int)).ToImmutableArray();
+            var lengths = arguments.Select(a => Convert(a.IsLiteral ? BindLiteralOnly(a.Expression, _context.Int) : a.Value, _context.Int)).ToImmutableArray();
             return new BoundArrayCreation(syntax, array, lengths);
         }
 
@@ -279,12 +298,12 @@ internal sealed partial class MethodBinder
             }
             if (arguments.FirstOrDefault(a => a.IsFunction) is { } function)
             {
-                Report(DiagnosticDescriptors.CannotConvert, function.Syntax.Expression, "func", "int");
+                Report(DiagnosticDescriptors.CannotConvert, function.Expression, "func", "int");
                 return Bad(syntax, receiver);
             }
             // As in C#, an index can be any of int, uint, long, ulong; the smaller types become int.
             var indices = arguments.Select(a =>
-                a.IsLiteral ? BindLiteralOnly(a.Syntax.Expression, _context.Int)
+                a.IsLiteral ? BindLiteralOnly(a.Expression, _context.Int)
                 : a.Value.Type.SpecialType is SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64 ? a.Value
                 : Convert(a.Value, _context.Int)).ToImmutableArray();
             return new BoundArrayAccess(syntax, receiver, indices, array.ElementType);
@@ -358,14 +377,22 @@ internal sealed partial class MethodBinder
         DecimalLiterals,
     }
 
-    private Resolution? Resolve(SyntaxNode syntax, string name, ImmutableArray<Symbol> members, ImmutableArray<PendingArgument> arguments)
+    private Resolution? Resolve(SyntaxNode syntax, string name, ImmutableArray<Symbol> members, ImmutableArray<PendingArgument> arguments) =>
+        Resolve(syntax, name, members, arguments, quiet: false, out _);
+
+    /// <summary>
+    /// Overload resolution. With <paramref name="quiet"/>, nothing is reported when no member applies, which
+    /// <paramref name="noneApplies"/> then says: the caller looks further, for extensions (ADR-0051). Two that apply
+    /// equally well are reported either way.
+    /// </summary>
+    private Resolution? Resolve(SyntaxNode syntax, string name, ImmutableArray<Symbol> members, ImmutableArray<PendingArgument> arguments, bool quiet, out bool noneApplies)
     {
         // What trials of the lambdas find holds for this resolution: the code around them stays the same.
         var (fits, returns) = (_lambdaFits, _lambdaReturns);
         (_lambdaFits, _lambdaReturns) = ([], []);
         try
         {
-            return ResolveCore(syntax, name, members, arguments);
+            return ResolveCore(syntax, name, members, arguments, quiet, out noneApplies);
         }
         finally
         {
@@ -373,8 +400,9 @@ internal sealed partial class MethodBinder
         }
     }
 
-    private Resolution? ResolveCore(SyntaxNode syntax, string name, ImmutableArray<Symbol> members, ImmutableArray<PendingArgument> arguments)
+    private Resolution? ResolveCore(SyntaxNode syntax, string name, ImmutableArray<Symbol> members, ImmutableArray<PendingArgument> arguments, bool quiet, out bool noneApplies)
     {
+        noneApplies = false;
         // A literal follows the arguments that have a type (ADR-0037): first the overload that takes them as they are,
         // so Math.Max(speed, 0.5) with a float speed picks Max(float, float). Without exactly one, the literals keep
         // their natural types and C#'s rules choose, so Math.Max(1, 2.5) picks what C# picks. Only when nothing
@@ -397,7 +425,11 @@ internal sealed partial class MethodBinder
 
             if (applicable.Count == 0)
             {
-                ReportNotApplicable(syntax, name, members, arguments);
+                noneApplies = true;
+                if (!quiet)
+                {
+                    ReportNotApplicable(syntax, name, members, arguments);
+                }
                 return null;
             }
             best = Best(applicable, arguments, rule);
@@ -419,7 +451,7 @@ internal sealed partial class MethodBinder
         for (var i = 0; i < arguments.Length; i++)
         {
             var parameter = best.Parameters[best.ParameterOf[i]];
-            var expression = arguments[i].Syntax.Expression;
+            var expression = arguments[i].Expression;
             var value = arguments[i] switch
             {
                 { IsLiteral: true } => BindLiteralOnly(expression, parameter.Type),
@@ -484,7 +516,8 @@ internal sealed partial class MethodBinder
         for (var i = 0; i < arguments.Length; i++)
         {
             var parameter = parameters[parameterOf[i]];
-            if (parameter.RefKind != RefKind.None || ArgumentConversion(arguments[i], parameter.Type, rule) is null)
+            // Only the value before the dot of an extension may go by 'ref' or 'in' (C#'s 'this ref', ADR-0051).
+            if ((parameter.RefKind != RefKind.None && !arguments[i].IsReceiver) || ArgumentConversion(arguments[i], parameter, rule) is null)
             {
                 return null;
             }
@@ -532,6 +565,9 @@ internal sealed partial class MethodBinder
         return -1;
     }
 
+    private ConversionKind? ArgumentConversion(PendingArgument argument, ParameterSymbol parameter, ArgumentRule rule) =>
+        argument.IsReceiver ? ReceiverConversion(argument.Value.Type, parameter.Type, parameter.RefKind) : ArgumentConversion(argument, parameter.Type, rule);
+
     /// <summary>
     /// How an argument converts to a parameter type under <paramref name="rule"/>. With C#'s rules a whole-number
     /// literal converts to any integer type that holds it, as a C# constant does, and with
@@ -539,6 +575,10 @@ internal sealed partial class MethodBinder
     /// </summary>
     private ConversionKind? ArgumentConversion(PendingArgument argument, TypeSymbol parameterType, ArgumentRule rule)
     {
+        if (argument.IsReceiver)
+        {
+            return ReceiverConversion(argument.Value.Type, parameterType, RefKind.None);
+        }
         switch (argument.Value)
         {
             case BoundUnboundLambda lambda:
@@ -553,10 +593,10 @@ internal sealed partial class MethodBinder
         {
             if (!argument.IsLiteral)
             {
-                // The arguments with a type go in as they are; null has none and goes into any T?.
-                return Conversions.IsSameRuntimeType(argument.Value.Type, parameterType) ? Conversions.ClassifyImplicit(argument.Value.Type, parameterType)
-                    : argument.Value.Type is NullTypeSymbol ? Conversions.ClassifyImplicit(argument.Value.Type, parameterType)
-                    : null;
+                // The arguments with a type go in without a numeric conversion: as they are, seen as a base type or
+                // interface, or boxed (ADR-0037, ADR-0051). null has no type and goes into any T?.
+                var typed = Conversions.ClassifyImplicit(argument.Value.Type, parameterType);
+                return Conversions.KeepsValue(typed, parameterType) || argument.Value.Type is NullTypeSymbol ? typed : null;
             }
             // A literal goes into any numeric type that holds its value, or is boxed in its natural type.
             return IsLiteralTarget(parameterType.SpecialType)
@@ -769,7 +809,7 @@ internal sealed partial class MethodBinder
             var parameters = ParametersOf(member);
             if (arguments.FirstOrDefault(a => a.Name is { } n && parameters.All(p => p.Name != n)) is { } unknown)
             {
-                Report(DiagnosticDescriptors.NoSuchParameter, unknown.Syntax.NameEquals!.Name, SymbolDisplay.Format(member), unknown.Name!);
+                Report(DiagnosticDescriptors.NoSuchParameter, unknown.NameEquals!.Name, SymbolDisplay.Format(member), unknown.Name!);
                 return;
             }
             if (member is MethodSymbol { NeedsTypeArguments: true } generic && MapArguments(parameters, arguments) is var (parameterOf, _))
@@ -792,7 +832,7 @@ internal sealed partial class MethodBinder
             {
                 for (var i = 0; i < arguments.Length; i++)
                 {
-                    if (ArgumentConversion(arguments[i], parameters[i].Type, ArgumentRule.DecimalLiterals) is not null)
+                    if (ArgumentConversion(arguments[i], parameters[i], ArgumentRule.DecimalLiterals) is not null)
                     {
                         continue;
                     }
@@ -803,10 +843,10 @@ internal sealed partial class MethodBinder
                             BindLambda(lambda.Syntax, parameters[i].Type);
                             break;
                         case BoundMethodGroup group:
-                            BindFunctionValue(group, parameters[i].Type, arguments[i].Syntax.Expression);
+                            BindFunctionValue(group, parameters[i].Type, arguments[i].Expression);
                             break;
                         default:
-                            Report(DiagnosticDescriptors.CannotConvert, arguments[i].Syntax.Expression,
+                            Report(DiagnosticDescriptors.CannotConvert, arguments[i].Expression,
                                 SymbolDisplay.FormatType(arguments[i].Value.Type), SymbolDisplay.FormatType(parameters[i].Type));
                             break;
                     }
@@ -823,6 +863,11 @@ internal sealed partial class MethodBinder
                 ReportConstraintProblem(problems[0].Method, syntax, problems[0].Problem!.Value);
                 return;
             }
+        }
+        if (arguments.FirstOrDefault() is { IsReceiver: true } receiver)
+        {
+            Report(DiagnosticDescriptors.NoMatchingExtension, syntax, name, SymbolDisplay.FormatType(receiver.Value.Type), string.Join(", ", arguments.Skip(1).Select(Describe)));
+            return;
         }
         Report(DiagnosticDescriptors.NoMatchingOverload, syntax, name, string.Join(", ", arguments.Select(Describe)));
 

@@ -100,6 +100,13 @@ public abstract class MethodSymbol : Symbol
     /// <summary>The method this one overrides, as its definition.</summary>
     public virtual MethodSymbol? OverriddenMethod => null;
 
+    /// <summary>
+    /// A C# extension method: a static method whose first parameter (C#'s <c>this</c>) takes the value before the dot,
+    /// <c>list.Where(f)</c> for <c>Enumerable.Where(list, f)</c> (ADR-0051). A function of a C# 14 extension block is
+    /// one too, as the static method C# makes of it.
+    /// </summary>
+    public virtual bool IsExtensionMethod => false;
+
     /// <summary>For a member of a constructed type (<c>List&lt;int&gt;.Add</c>), the member of the definition.</summary>
     public virtual MethodSymbol OriginalDefinition => this;
 }
@@ -282,6 +289,8 @@ internal sealed class SubstitutedMethodSymbol(MethodSymbol original, NamedTypeSy
 
     public override MethodSymbol? OverriddenMethod => original.OverriddenMethod;
 
+    public override bool IsExtensionMethod => original.IsExtensionMethod;
+
     public override MethodSymbol OriginalDefinition => original.OriginalDefinition;
 }
 
@@ -345,6 +354,8 @@ internal sealed class ConstructedMethodSymbol : MethodSymbol
     public override RefKind ReturnRefKind => _constructedFrom.ReturnRefKind;
 
     public override MethodSymbol? OverriddenMethod => _constructedFrom.OverriddenMethod;
+
+    public override bool IsExtensionMethod => _constructedFrom.IsExtensionMethod;
 
     public override MethodSymbol OriginalDefinition => _constructedFrom.OriginalDefinition;
 }
@@ -426,4 +437,43 @@ internal sealed class SubstitutedParameterSymbol(ParameterSymbol original, Symbo
     public override bool HasDefaultValue => original.HasDefaultValue;
 
     public override object? DefaultValue => original.DefaultValue;
+}
+
+/// <summary>
+/// A property of a C# 14 extension block (ADR-0014, ADR-0051): <c>list.Second</c>, or <c>Vector3.Up2</c> for a static
+/// one. C# implements its accessors as static methods of the class around the block, <c>get_Second(list)</c>; this
+/// symbol holds them, with the block's type arguments in place once they are known from the value or type before the
+/// dot (<see cref="Construct"/>). The type of the property comes from them.
+/// </summary>
+internal sealed class ExtensionPropertySymbol(string name, bool isStatic, MethodSymbol? getter, MethodSymbol? setter, Accessibility setterAccessibility) : PropertySymbol
+{
+    public override string Name => name;
+
+    /// <summary>The static class the block is in, whose methods the accessors are.</summary>
+    public override NamedTypeSymbol ContainingType => (getter ?? setter)!.ContainingType;
+
+    public override Accessibility Accessibility => Accessibility.Public;
+
+    public override TypeSymbol Type => getter?.ReturnType ?? setter!.Parameters[^1].Type;
+
+    public override bool IsStatic => isStatic;
+
+    public override bool HasGetter => getter is not null;
+
+    public override bool HasSetter => setter is not null && setterAccessibility == Accessibility.Public;
+
+    public override Accessibility SetterAccessibility => setterAccessibility;
+
+    /// <summary>The static method C# makes of the <c>get</c>; for an instance property its first parameter is the receiver.</summary>
+    public MethodSymbol? Getter => getter;
+
+    /// <summary>The static method C# makes of the <c>set</c>: the receiver (for an instance property), then the value.</summary>
+    public MethodSymbol? Setter => setter;
+
+    /// <summary>How the receiver is passed to the accessors: by value, <c>ref</c> or <c>in</c>.</summary>
+    public RefKind ReceiverRefKind => !isStatic && (getter ?? setter)!.Parameters is [var receiver, ..] ? receiver.RefKind : RefKind.None;
+
+    /// <summary>The property with the block's type arguments in place in its accessors.</summary>
+    public ExtensionPropertySymbol Construct(ImmutableArray<TypeSymbol> typeArguments) =>
+        typeArguments.IsEmpty ? this : new(name, isStatic, getter?.Construct(typeArguments), setter?.Construct(typeArguments), setterAccessibility);
 }

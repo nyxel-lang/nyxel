@@ -1,0 +1,52 @@
+import System
+import System.Collections.Generic
+import System.Linq
+
+enum Element {
+    case Fire
+    case Ice
+
+    public func Weakness(self) -> Element {
+        if self is Element.Fire {
+            return Element.Ice
+        }
+        return Element.Fire
+    }
+}
+
+class Extensions {
+    static func Main() {
+        let scores = new List<int>()
+        scores.Add(30)
+        scores.Add(10)
+        scores.Add(20)
+
+        // LINQ on the value before the dot (ADR-0051): Enumerable.Where(scores, ...).
+        let high = scores.Where(func(s) = s > 15).OrderBy(func(s) = s).Select(func(s) = $"#{s}").ToList()
+        Console.WriteLine(string.Join(" ", high))
+        Console.WriteLine(scores.Sum())
+
+        // The type's own function first; when none of them applies, the extensions.
+        Console.WriteLine(scores.Contains(10))
+        Console.WriteLine(scores.Contains(11, EqualityComparer<int>.Default))
+        // The property Count can't be called: Enumerable.Count().
+        Console.WriteLine(scores.Count())
+
+        // The literal follows weights through its conversion to IEnumerable<float>: Contains<float>.
+        let weights = new array<float>(3)
+        weights[1] = 0.5
+        Console.WriteLine(weights.Contains(0.5))
+
+        // A T? takes an extension whose first parameter takes null.
+        let name: string? = null
+        Console.WriteLine(name.AsSpan().Length)
+
+        // ?. before an extension, and before an enum's function.
+        let maybe: List<int>? = scores
+        Console.WriteLine(maybe?.Max())
+        let none: List<int>? = null
+        Console.WriteLine(none?.Max() == null)
+        let element: Element? = Element.Fire
+        Console.WriteLine(element?.Weakness())
+    }
+}
