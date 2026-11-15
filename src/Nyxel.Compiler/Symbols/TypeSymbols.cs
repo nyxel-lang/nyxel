@@ -286,6 +286,14 @@ public sealed class ArrayTypeSymbol : TypeSymbol
     // Members such as Length come from the base type, System.Array, like any other inherited member.
 }
 
+/// <summary>How a type parameter of a .NET interface or delegate varies (ADR-0031): <c>out T</c>, <c>in T</c>, or neither.</summary>
+public enum VarianceKind
+{
+    None,
+    Out,
+    In,
+}
+
 public abstract class TypeParameterSymbol : TypeSymbol
 {
     public override SymbolKind Kind => SymbolKind.TypeParameter;
@@ -296,6 +304,27 @@ public abstract class TypeParameterSymbol : TypeSymbol
 
     /// <summary>A <c>struct</c> (or <c>unmanaged</c>) constraint: <c>T?</c> is then <c>Nullable&lt;T&gt;</c> (ADR-0031).</summary>
     public virtual bool HasValueTypeConstraint => false;
+
+    /// <summary>An <c>unmanaged</c> constraint: a struct with no references in it.</summary>
+    public virtual bool HasUnmanagedTypeConstraint => false;
+
+    /// <summary>A <c>class</c> constraint: the argument is a reference type.</summary>
+    public virtual bool HasReferenceTypeConstraint => false;
+
+    /// <summary>A <c>new()</c> constraint: the argument can be created without arguments.</summary>
+    public virtual bool HasConstructorConstraint => false;
+
+    /// <summary>The base class, interfaces and other type parameters the argument must convert to.</summary>
+    public virtual ImmutableArray<TypeSymbol> ConstraintTypes => [];
+
+    /// <summary>
+    /// Whether a <c>T?</c> of a reference type may be the argument. Not when a constraint rules null out: <c>notnull</c>,
+    /// C#'s <c>class</c> rather than <c>class?</c>, or a base class or interface without <c>?</c> (ADR-0031; C# only
+    /// warns, CS8631). A constraint from an assembly without nullable annotations says nothing about null.
+    /// </summary>
+    public virtual bool AllowsNullableArgument => true;
+
+    public virtual VarianceKind Variance => VarianceKind.None;
 }
 
 /// <summary>

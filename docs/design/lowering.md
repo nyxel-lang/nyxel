@@ -107,6 +107,7 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
   - 局部变量改名（`PlanLocalNames`）把 lambda 体当作内层的块，lambda 的参数名也算用过的名字。C# 8 起 lambda 的参数和局部变量可以和外面后声明的同名，这样处理只会多改名。
 - **函数类型**是 `global::System.Func<...>` / `Action<...>`；调用函数类型的值写成 `f.Invoke(x)`。
 - **函数名当值**写成 `new global::System.Func<int, int>(global::Game.C.Twice)`：C# 按委托类型选重载，选的和 Binder 一样。
+- **泛型函数**（ADR-0012、ADR-0037，`Lowerer.TypeArguments`）：调用和函数名当值都写出类型实参，推断出来的也写，`global::System.Array.IndexOf<float>(weights, 0.5f)`、`global::System.Linq.Enumerable.ToList<int>`。C# 不再自己推断：字面量跟着有类型的实参推出的类型（`IndexOf<float>`）C# 推不出来，写出来就和 Binder 一致。写了类型实参，C# 只在同样个数类型参数的重载里选，选中的仍是 Binder 选的那个。
 
 ## 后端
 

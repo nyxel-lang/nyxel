@@ -121,7 +121,7 @@ internal sealed class SymbolTable
                 var element = GetType(array.ElementType);
                 return element.IsError ? element : GetArrayType(element, array.Rank);
             case CodeAnalysis.ITypeParameterSymbol parameter:
-                return (TypeSymbol)Wrap(parameter, () => new MetadataTypeParameterSymbol(parameter))!;
+                return (TypeSymbol)Wrap(parameter, () => new MetadataTypeParameterSymbol(this, parameter))!;
             case CodeAnalysis.INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, IsDefinition: false } nullableValue:
                 // int? is Nullable<int> in .NET; in Nyxel it is the same T? as string? (ADR-0009).
                 return GetNullableType(GetType(nullableValue.TypeArguments[0]));
@@ -286,13 +286,47 @@ internal sealed class MetadataNamedTypeSymbol(SymbolTable table, CodeAnalysis.IN
     }
 }
 
-internal sealed class MetadataTypeParameterSymbol(CodeAnalysis.ITypeParameterSymbol parameter) : TypeParameterSymbol
+internal sealed class MetadataTypeParameterSymbol(SymbolTable table, CodeAnalysis.ITypeParameterSymbol parameter) : TypeParameterSymbol
 {
+    private ImmutableArray<TypeSymbol> _constraintTypes;
+
     public override string Name => parameter.Name;
 
     public override int Ordinal => parameter.Ordinal;
 
     public override bool HasValueTypeConstraint => parameter.HasValueTypeConstraint || parameter.HasUnmanagedTypeConstraint;
+
+    public override bool HasUnmanagedTypeConstraint => parameter.HasUnmanagedTypeConstraint;
+
+    public override bool HasReferenceTypeConstraint => parameter.HasReferenceTypeConstraint;
+
+    public override bool HasConstructorConstraint => parameter.HasConstructorConstraint;
+
+    /// <summary>Read lazily: a constraint such as <c>IComparable&lt;T&gt;</c> refers to the parameter itself.</summary>
+    public override ImmutableArray<TypeSymbol> ConstraintTypes
+    {
+        get
+        {
+            if (_constraintTypes.IsDefault)
+            {
+                _constraintTypes = [.. parameter.ConstraintTypes.Select(t => table.GetType(t).NonNullable)];
+            }
+            return _constraintTypes;
+        }
+    }
+
+    public override bool AllowsNullableArgument =>
+        !parameter.HasNotNullConstraint
+        && !(parameter.HasReferenceTypeConstraint && parameter.ReferenceTypeConstraintNullableAnnotation == CodeAnalysis.NullableAnnotation.NotAnnotated)
+        && !parameter.ConstraintTypes.Zip(parameter.ConstraintNullableAnnotations)
+            .Any(c => c.First is not CodeAnalysis.ITypeParameterSymbol && c.Second == CodeAnalysis.NullableAnnotation.NotAnnotated);
+
+    public override VarianceKind Variance => parameter.Variance switch
+    {
+        CodeAnalysis.VarianceKind.Out => VarianceKind.Out,
+        CodeAnalysis.VarianceKind.In => VarianceKind.In,
+        _ => VarianceKind.None,
+    };
 }
 
 internal sealed class MetadataMethodSymbol(SymbolTable table, CodeAnalysis.IMethodSymbol method) : MethodSymbol

@@ -94,7 +94,11 @@ internal sealed partial class MethodBinder
 
     private static string Parameters(int count) => count == 1 ? "1 parameter" : $"{count} parameters";
 
-    /// <summary>A lambda converted to a function type: its parameters and return type must be the function type's.</summary>
+    /// <summary>
+    /// A lambda converted to a function type: the types written on its parameters and for its return must be the
+    /// function type's exactly, <c>?</c> included at any depth (ADR-0050). Types are compared by reference: each type
+    /// has one symbol.
+    /// </summary>
     private BoundExpression BindLambdaAs(LambdaExpressionSyntax syntax, NamedTypeSymbol functionType, MethodSymbol invoke)
     {
         if (invoke.Parameters.Any(p => p.RefKind != RefKind.None))
@@ -118,7 +122,7 @@ internal sealed partial class MethodBinder
                 continue;
             }
             var type = _scope.BindType(written);
-            if (!type.IsError && !Conversions.IsSameRuntimeType(type, wanted))
+            if (!type.IsError && !ReferenceEquals(type, wanted))
             {
                 Report(DiagnosticDescriptors.LambdaParameterType, written, parameters[i].Identifier.Text, SymbolDisplay.FormatType(wanted), SymbolDisplay.FormatType(functionType));
                 hasErrors = true;
@@ -128,7 +132,7 @@ internal sealed partial class MethodBinder
         if (syntax.ReturnType is { } returnClause)
         {
             var written = _scope.BindType(returnClause.Type);
-            if (!written.IsError && !Conversions.IsSameRuntimeType(written, invoke.ReturnType))
+            if (!written.IsError && !ReferenceEquals(written, invoke.ReturnType))
             {
                 var wanted = invoke.ReturnsVoid ? "nothing" : $"'{SymbolDisplay.FormatType(invoke.ReturnType)}'";
                 Report(DiagnosticDescriptors.LambdaReturnType, returnClause.Type, SymbolDisplay.FormatType(written), SymbolDisplay.FormatType(functionType), wanted);
@@ -381,24 +385,9 @@ internal sealed partial class MethodBinder
         return new BoundFunctionValue(syntax, method.IsStatic ? null : group.Receiver, method, functionType);
     }
 
-    /// <summary>
-    /// The function of a group a function type can refer to, as C# chooses it: the function type's parameters go into
-    /// the function's, and its return value comes out as the function type's, unchanged or as a base type.
-    /// </summary>
-    private static MethodSymbol? FunctionValueTarget(BoundMethodGroup group, MethodSymbol invoke)
-    {
-        var candidates = group.Methods.Where(m => !m.IsGeneric && m.Parameters.Length == invoke.Parameters.Length
-            && m.Parameters.All(p => p.RefKind == RefKind.None)
-            && m.Parameters.Zip(invoke.Parameters).All(pair => ReferenceOrIdentity(pair.Second.Type, pair.First.Type))
-            && (m.ReturnsVoid ? invoke.ReturnsVoid : !invoke.ReturnsVoid && ReferenceOrIdentity(m.ReturnType, invoke.ReturnType))).ToList();
-        // The one whose parameters are closest to the function type's, as for a call with arguments of those types.
-        return candidates.FirstOrDefault(c => candidates.All(other => ReferenceEquals(c, other)
-            || invoke.Parameters.Select((p, i) => BetterConversion(p.Type, c.Parameters[i].Type, other.Parameters[i].Type)).All(b => b >= 0)
-            && invoke.Parameters.Select((p, i) => BetterConversion(p.Type, c.Parameters[i].Type, other.Parameters[i].Type)).Any(b => b > 0)));
-
-        static bool ReferenceOrIdentity(TypeSymbol from, TypeSymbol to) =>
-            Conversions.ClassifyImplicit(from, to) is ConversionKind.Identity or ConversionKind.ImplicitReference;
-    }
+    /// <summary>The function of a group a function type can refer to (see the overload in MethodBinder.Inference.cs).</summary>
+    private MethodSymbol? FunctionValueTarget(BoundMethodGroup group, MethodSymbol invoke) =>
+        FunctionValueTarget(group, [.. invoke.Parameters.Select(p => p.Type)], invoke.ReturnType);
 
     // Lambdas and 'var' (ADR-0042) -----------------------------------------------------------------------------------
 

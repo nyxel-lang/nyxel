@@ -475,7 +475,7 @@ internal sealed partial class MethodBinder
             case { HasErrors: true }:
                 return Bad(syntax, receiver);
             case BoundTypeExpression typeReceiver:
-                return BindMember(syntax, typeReceiver, name, onType: true);
+                return BindMember(syntax, typeReceiver, name, typeArguments, onType: true);
             case { Type.IsVoid: true }:
                 ReportNoValue(receiver);
                 return Bad(syntax);
@@ -489,12 +489,16 @@ internal sealed partial class MethodBinder
                 ReportMaybeNull(receiver, syntax.Expression, suggestConditional: true);
                 return Bad(syntax, receiver);
             default:
-                return BindMember(syntax, receiver, name, onType: false);
+                return BindMember(syntax, receiver, name, typeArguments, onType: false);
         }
     }
 
-    /// <summary><c>Type.Name</c> (static members, nested types) or <c>value.Name</c> (instance members).</summary>
-    private BoundExpression BindMember(MemberAccessExpressionSyntax syntax, BoundExpression receiver, string name, bool onType)
+    /// <summary>
+    /// <c>Type.Name</c> (static members, nested types) or <c>value.Name</c> (instance members). Type arguments written
+    /// on a function's name (<c>Array.Empty&lt;int&gt;</c>) leave the generic functions with that many type parameters,
+    /// with them in place.
+    /// </summary>
+    private BoundExpression BindMember(MemberAccessExpressionSyntax syntax, BoundExpression receiver, string name, ImmutableArray<TypeSymbol> typeArguments, bool onType)
     {
         var members = LookupMembers(receiver.Type, name);
         if (members.Length == 0)
@@ -508,7 +512,27 @@ internal sealed partial class MethodBinder
         }
         if (members.All(m => m is MethodSymbol))
         {
-            return new BoundMethodGroup(syntax, receiver, name, [.. members.Cast<MethodSymbol>()]);
+            var methods = members.Cast<MethodSymbol>().ToImmutableArray();
+            if (typeArguments.Length > 0)
+            {
+                methods = [.. methods.Where(m => m.NeedsTypeArguments && m.TypeParameters.Length == typeArguments.Length)];
+                if (methods.IsEmpty)
+                {
+                    ReportTypeArgumentCount(syntax, typeArguments.Length);
+                    return Bad(syntax, receiver);
+                }
+                if (typeArguments.Any(a => a.IsError))
+                {
+                    return Bad(syntax, receiver);
+                }
+                methods = [.. methods.Select(m => m.Construct(typeArguments))];
+            }
+            return new BoundMethodGroup(syntax, receiver, name, methods);
+        }
+        if (typeArguments.Length > 0 && members[0] is not NamedTypeSymbol)
+        {
+            ReportTypeArgumentCount(syntax, typeArguments.Length);
+            return Bad(syntax, receiver);
         }
         var member = members[0];
         if (!CheckAccessible(member, syntax.Name))
@@ -592,6 +616,11 @@ internal sealed partial class MethodBinder
             return false;
         }
     }
+
+    /// <summary><c>Array.Empty&lt;int, int&gt;</c>, <c>list.Count&lt;int&gt;</c>: nothing by that name takes that many type arguments.</summary>
+    private void ReportTypeArgumentCount(MemberAccessExpressionSyntax syntax, int count) =>
+        Report(DiagnosticDescriptors.TypeArgumentCount, syntax.Name, $"{syntax.Expression}.{syntax.Name.Identifier.Text}",
+            count == 1 ? "1 type argument" : $"{count} type arguments");
 
     private static bool IsStatic(Symbol member) => member switch
     {

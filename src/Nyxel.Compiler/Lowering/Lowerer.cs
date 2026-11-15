@@ -771,7 +771,7 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 var receiverAndArguments = string.Join(", ", new[] { call.Receiver is { } enumValue ? Expression(enumValue) : null, Arguments(call.Arguments) }.Where(s => !string.IsNullOrEmpty(s)));
                 return ($"{ExtensionsName(call.Method.ContainingType)}.{Escape(call.Method.Name)}({receiverAndArguments})", PrimaryPrecedence);
             case BoundCall call:
-                return ($"{Receiver(call.Receiver, call.Method.ContainingType)}.{Escape(call.Method.Name)}({Arguments(call.Arguments)})", PrimaryPrecedence);
+                return ($"{Receiver(call.Receiver, call.Method.ContainingType)}.{Escape(call.Method.Name)}{TypeArguments(call.Method)}({Arguments(call.Arguments)})", PrimaryPrecedence);
             case BoundObjectCreation creation:
                 return ($"new {TypeName(creation.Type)}({Arguments(creation.Arguments)})", PrimaryPrecedence);
             case BoundEnumCase { Case: var @case } enumCase:
@@ -818,7 +818,7 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 return (Lambda(lambda), LambdaPrecedence);
             case BoundFunctionValue function:
                 // new Func<int, int>(this.Double): C# picks the overload the function type takes, as the binder did.
-                var target = $"{Receiver(function.Receiver, function.Method.ContainingType)}.{Escape(function.Method.Name)}";
+                var target = $"{Receiver(function.Receiver, function.Method.ContainingType)}.{Escape(function.Method.Name)}{TypeArguments(function.Method)}";
                 return ($"new {TypeName(function.Type)}({target})", PrimaryPrecedence);
             default:
                 throw new InvalidOperationException($"{expression.GetType().Name} can't be lowered; binding should have reported an error.");
@@ -886,6 +886,14 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
         ReferenceEquals(declared, type) || (declared.IsReferenceType && ReferenceEquals(declared.NonNullable, type.NonNullable))
             ? (name, PrimaryPrecedence)
             : ($"(({TypeName(type)}){name})", PrimaryPrecedence);
+
+    /// <summary>
+    /// <c>&lt;int&gt;</c> for a generic method: the type arguments the binder inferred are written out, so that C# calls
+    /// the method the binder chose with them rather than inferring its own (a literal that followed a typed argument,
+    /// ADR-0037, would make C# infer another type).
+    /// </summary>
+    private static string TypeArguments(MethodSymbol method) =>
+        method.IsGeneric ? $"<{string.Join(", ", method.TypeArguments.Select(TypeName))}>" : "";
 
     private string Receiver(BoundExpression? receiver, NamedTypeSymbol containingType) =>
         receiver is null ? TypeName(containingType) : Expression(receiver, PrimaryPrecedence);

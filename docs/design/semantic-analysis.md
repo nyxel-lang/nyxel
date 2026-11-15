@@ -99,12 +99,14 @@ Symbol（Name、Kind、ContainingSymbol、Accessibility、Locations）
 - 分步做：
   - 第一步（M2 的第一条线）：按名字和实参个数找候选，命名实参、可选参数、隐式转换（上面那些），按“更好的转换”选出一个。没有泛型推断。
   - lambda 和函数名当实参（2026-11-14，见“实现状态”）：lambda 按每个候选的函数类型试绑定，C# 的“更好”规则比较。
-  - 之后：泛型推断（包括 lambda：先从别的实参推出 `TSource`，再用它绑定 lambda 体、推返回类型）、扩展方法（经典的 `this` 静态方法和 C# 14 的 extension 块）、`params`、C# 定义的隐式转换。LINQ 要到这一步才能用。
+  - 泛型推断（2026-11-14，见“实现状态”）：C# 规范“类型推断”一节的两阶段，lambda 的参数类型由先推出的类型实参给出、返回类型参与推断；约束不满足的重载不参与；`World.Spawn<Slime>()` 这样写出类型实参。
+  - 之后：扩展方法（经典的 `this` 静态方法和 C# 14 的 extension 块）、`params`、C# 定义的隐式转换。LINQ 写成 `list.Where(...)` 要到扩展方法这一步；现在能写成静态调用 `Enumerable.Where(list, ...)`。
 - 字面量实参跟着有类型的实参（ADR-0037），`Resolve` 分三步，每一步是一组“适用”的规则（`ArgumentRule`）加同一套“更好”的比较：
   1. `LiteralsFollow`：有类型的实参只认原样传进去，字面量放得进任何装得下它的数值类型（或者按默认类型装箱）。比较时字面量变成哪种数值类型都一样好、数值类型比装箱好，其余同 C#。选出唯一一个就用它（`Math.Max(speed, 0.5)` 是 `float` 的那个）。
   2. `CSharp`：字面量按默认类型，完全是 C# 的规则（整数字面量能转成放得下它的整数类型，小数字面量是 `double`）。`Math.Max(1, 2.5)` 是 `double` 的那个，和 C# 一样。
   3. `DecimalLiterals`：第 2 步一个都不适用时，小数字面量也能转成 `float` / `decimal`（`MathF.Max(count, 0.5)`）。
   - 选定以后，字面量按参数的类型重新绑定。
+  - 泛型函数在第 1 步里，类型实参由有类型的实参（和 lambda 的返回值）推出，字面量跟着它；一个类型参数别的实参都给不出下界时，才用字面量的默认类型（`Pick(1)` 是 `Pick<int>`），见“实现状态”。第 2、3 步的推断同 C#。
   - 第 1 步选出的、和 C# 不同的调用，对照测试和补上后缀的 C# 比（`0.5f`、`(byte)1`）。
   - 二义性的诊断列出两个谁也不比谁好的重载（同 Roslyn），不是前两个适用的。
 - 还没实现的情况报“这种写法还不支持”（NYX2001，消息写明是哪种写法），不猜。随着实现补全，它出现的地方逐个消失。
@@ -197,8 +199,8 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - `Symbols/`：`Symbol` 和各种类型、成员；`SymbolTable` 包装 Roslyn 读出的元数据，管数组类型；源码符号在 `SourceSymbols.cs`；`SymbolDisplay` 用 Nyxel 的写法显示名字。
 - `Binding/`：`Declarer`（第 1 到 4 遍）、`ImportScope`、`MethodBinder`（第 5 遍，按语句、表达式、调用分文件）、`Conversions`、`FlowAnalysis`、绑定树的节点和打印。
 - `NyxelCompilation`：`Create`、`GetDiagnostics`、`EmitCSharp`、`Emit`。
-- 语义诊断 NYX2001 到 NYX2109（diagnostics.md“语义”）。
-- 测试：`BinderTests`、`SemanticErrorTests`、`NullSafetyTests`、`PropertyAndStructTests`、`EnumAndConstantTests`、`DataEnumTests`、`MatchTests`、`LambdaTests`、`OverloadResolutionTests`（30 个调用和 Roslyn 对照，`LambdaTests` 另有 16 个带 lambda 的）、`ProgramTests`。
+- 语义诊断 NYX2001 到 NYX2113（diagnostics.md“语义”）。
+- 测试：`BinderTests`、`SemanticErrorTests`、`NullSafetyTests`、`PropertyAndStructTests`、`EnumAndConstantTests`、`DataEnumTests`、`MatchTests`、`LambdaTests`、`GenericTests`、`OverloadResolutionTests`（30 个调用和 Roslyn 对照，`LambdaTests` 另有 16 个带 lambda 的，`GenericTests` 另有 48 个调用泛型函数的，比较选中的函数和类型实参）、`ProgramTests`。
 
 ### 空值和收窄（2026-11-06）
 
@@ -297,7 +299,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - **函数类型**：`func(A, B) -> R` 就是 .NET 的 `Func<A, B, R>`，`func(A)` 是 `Action<A>`（`SymbolTable.GetFunctionType`）。没有另建一种类型符号：`Predicate<T>`、`Comparison<T>` 这类 C# 的委托同样是函数类型，规则同 C#：委托按名字区分，`func(int) -> bool` 不能当 `Predicate<int>` 用，lambda 两种都能转。消息里 `Func` / `Action` 显示成 `func(...)`（`SymbolDisplay`）。
   - 读元数据时委托的 `Invoke` 也包装进来（`MethodKind.DelegateInvoke`），它给出函数类型的参数和返回类型（`SymbolTable.DelegateInvoke`）。
 - **lambda 的类型从外面来**（`MethodBinder.Lambdas.cs`）：
-  - 期望的类型是函数类型（或它的 `T?`）时按它的 `Invoke` 绑定（`BindLambdaAs`）：参数个数要一样（NYX2101），写了的参数类型、返回类型要和它的完全一样（NYX2102、NYX2103，同 C#），没写的取它的。
+  - 期望的类型是函数类型（或它的 `T?`）时按它的 `Invoke` 绑定（`BindLambdaAs`）：参数个数要一样（NYX2101），写了的参数类型、返回类型要和它的完全一样（NYX2102、NYX2103），`?` 也算、各层都算，引用相等（ADR-0050；C# 不看 `?`，只警告 CS8622）；没写的取它的。
   - 没有函数类型时，参数都写了类型的 lambda 有自己的类型（C# 的 natural type，`BindLambdaWithOwnType`）。返回类型照写；没写就先试绑定一遍推出来（`InferLambdaReturnType`：表达式体的类型；块里各 `return` 的值都能隐式转换成的那一个，有 `return null` 时取它的 `T?`；没有带值的 `return` 时没有返回值），再按它真正绑定，值转换成它。推不出报 NYX2104，参数没写类型报 NYX2100，期望的类型不是函数类型、参数又没写类型报 NYX2099。
   - 函数体在函数的作用域栈上再压一层（`BindLambdaBody`）：看得见外面的局部变量和参数，名字不能和它们重（ADR-0036）。`FunctionFrame` 记着正在绑定的是函数还是 lambda、返回类型是什么，`return` 离开 lambda；`break` / `continue` 不能离开 lambda，`?? return` 只看 lambda 自己的语句。绑完恢复外面的流状态，lambda 里的收窄不带出来；外面在这一点的收窄在 lambda 里照样成立，这时只剩 `let` 和参数（不会变），被 lambda 用到的 `var` 本来就不收窄。
   - 表达式体 `func(e) = 值`：函数类型有返回值时是 `return 值`，没有时是语句（不是调用的报 NYX2038）。块体有返回值时每条路径都要 `return`（NYX2105），`return` 和返回值对不上报 NYX2106、2107。
@@ -313,13 +315,34 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - **函数名当值**（ADR-0017，`BindFunctionValue`）：期望的类型是函数类型时，`self.OnHit`、`Math.Abs` 选出参数接得住函数类型的参数、返回值能当函数类型的返回值（相同或引用转换）的那个重载（`FunctionValueTarget`），几个都行时选参数更接近的；没有报 NYX2109。不要函数类型的地方照旧报 NYX2012。当实参时同 lambda，只是不比较哪个更好。
 - **被 lambda 用到的 `var` 不收窄**（ADR-0042）：第一次问到时在函数体的语法树上找所有 lambda，记下它们用到、又不是自己声明的名字（`FindCapturedVars`；`x.name` 的 `name`、带名字的实参不算）。这些名字的 `var` 局部变量在整个函数里都不收窄（`Narrow`、`NarrowAfterAssignment` 跳过），报 NYX2057 / 2058 时说明是 lambda 用了它，建议先存进 `let`。按名字找，所以 lambda 看不见的块里同名的 `var` 也不收窄，只是保守。
 
+### 泛型函数（2026-11-14，ADR-0012、ADR-0031、ADR-0037）
+
+调用 .NET 的泛型函数，类型实参推出来或者写出来。Nyxel 自己声明泛型类型和函数还没做（NYX2001）。
+
+- **符号**：类型参数带着约束（`class`、`struct`、`unmanaged`、`new()`、`notnull`，基类、接口和别的类型参数）和协变 / 逆变，从 Roslyn 读（`MetadataTypeParameterSymbol`）。填好类型实参的泛型函数是 `ConstructedMethodSymbol`（`MethodSymbol.Construct`），参数和返回类型换成类型实参；`NeedsTypeArguments` 是还没填的。`List<int>` 上的 `ConvertAll<TOutput>` 先由类型换掉 `T`，再由调用填 `TOutput`。
+- **推断**：C# 规范“类型推断”一节（取自 csharpstandard 的 expressions.md，加上 C# 10 lambda 显式返回类型的那条）。上下界和固定在 `TypeInferrer`，两个阶段在 `MethodBinder.Inference.cs`：
+  - 第一阶段：有类型的实参给参数类型一个下界；参数都写了类型的 lambda，写的类型给精确界，写了返回类型的也给。
+  - 第二阶段按 Roslyn 的顺序（和规范的文字略有不同）：先对输入类型（lambda 没写的参数类型、函数名的参数类型）都已固定、输出类型（返回类型）还有没固定的实参做输出类型推断，lambda 用已知的参数类型试绑定（`InferredReturnType`），函数名按这些参数类型选出重载，返回类型给下界；然后固定不依赖别人、有界的类型参数，没有就固定被别人依赖、有界的；一个都固定不了就失败。`Chain("1:15:30", func(s) = TimeSpan.Parse(s), func(t) = t.TotalHours)` 依次推出 `string`、`TimeSpan`、`double`。
+  - 固定：候选是所有的界，去掉精确界不同的、下界转换不过去的、转换不到上界的，剩下的里面其余候选都能隐式转换过去的那一个。界带着 `?`，所以 `string` 和 `string?` 两个实参推出 `string?`，同 C# 可空分析的结果。
+  - `T?` 在 Nyxel 里一种写法（ADR-0009），C# 里分两种：`Nullable<T>` 只从 `Nullable<U>` 推；引用类型的 `?` 是标注，比较结构时看过去（`TypeInferrer.WithoutAnnotation`）。
+  - 字面量（ADR-0037）：第 1 步推断时字面量先不给界；推到固定不了时，参数类型里有“别的实参都没给界”的类型参数的字面量，才按默认类型给下界，再接着推。所以 `Both(speed, 0.5)` 是 `float`，`Later(func() = speed, 0.5)` 等 lambda 推出 `float`，`Mixed(speed, 1, 0.5)` 是 `<float, int>`，`Pick(1)` 是 `Pick<int>`（不选装箱的 `Pick(object)`）。
+  - 一个函数名转换成函数类型（`let toList: func(array<int>) -> List<int> = Enumerable.ToList`）：函数类型的参数类型给下界，每个类型参数都要有界，再全部固定（规范的“方法组转换的类型推断”，`FunctionValueTarget`）。
+- **约束**（`ConstraintProblem`）：推出或写出的类型实参不满足 C# 会报错的约束，这个重载不参与，同 C#。`T?` 代入约束排除了 null 的类型参数（`notnull`、不带 `?` 的 `class`、基类、接口；没有可空标注的程序集不算），C# 只警告，不影响选哪个重载；选定以后按 ADR-0031 报 NYX2112（`CheckNullableTypeArguments`）。`unmanaged` 对 Nyxel 的 struct 看它存的成员（`Declarer.StoredMembers`），对 .NET 的 struct 问 Roslyn。
+- **更好的函数**：两个候选在实参上的参数类型相同时（`Conversions.IsSameRuntimeType`，忽略各层引用类型的 `?`，同 C#），不是泛型的更好，然后声明的参数类型更具体的更好（`MoreSpecific`：类型参数不如具体类型具体）。`string.Join(", ", words)` 在 `IEnumerable<string>` 上选不是泛型的那个，在 `List<int>` 上选 `Join<int>`。
+- **写出类型实参**：`BindMember` 只留下类型参数个数对得上的泛型函数，填好类型实参；没有报 NYX2113。
+- **转换的协变 / 逆变**（ADR-0031）：`Conversions.IsVarianceConvertible`，.NET 标了 `out` / `in` 的接口和委托，变化的类型实参要是引用类型。推断时 `Concat(words, objects)` 靠它固定成 `object`。
+- **报错**：只有一个候选，或者按实参个数、名字、lambda 的参数个数只有一个说得通的候选（`CouldBeMeant`）时，具体说哪里错：推不出来时先看 lambda 的体在已知的参数类型下有没有错，有就报那个错，没有报 NYX2111；约束不满足报 NYX2112。说得通的几个泛型函数都不满足约束时（`Enum.Parse<string>`）也报 NYX2112。
+- **降级**写出类型实参，见 lowering.md。
+
 ## 已知限制
 
 和设计不同、或者还没做到的，随实现逐条消失：
 
 - `match` 取数据时名字和数据项名是同一组、顺序却不同的警告（ADR-0024）：编译器还没有警告。
 - 比较和区间之间的覆盖关系不算（`case < 10` 之后的 `case 5` 不报到不了），见上面“覆盖”。
-- 元数据的类型只看 public 的；嵌套类型、泛型方法（所以 LINQ、`string.Join<T>` 还不能调）、扩展方法、事件、`params` 的展开形式还不支持。泛型推断和扩展方法是 lambda 之后的下一步。
+- 元数据的类型只看 public 的；嵌套类型、扩展方法、事件、`params` 的展开形式还不支持。扩展方法是泛型推断之后的下一步，在那之前 LINQ 写成静态调用 `Enumerable.Where(list, ...)`。
+- 泛型推断：lambda 传给类型就是类型参数的参数（`M<T>(x: T)`，不是函数类型）时，C# 10 起用 lambda 自己的类型推断，这里推不出（NYX2111）。固定时的隐式转换还不含 C# 定义的隐式转换（随它们一起做）。元组字面量的推断随元组做。
+- `unmanaged` 约束对 .NET 的泛型 struct（`KeyValuePair<int, int>`）只看类型实参是不是 unmanaged，不看它的字段。
 - `async` lambda、`async func(...)` 类型、带 `ref` / `out` 参数的函数类型、lambda 参数上的 `ref` 和默认值报 NYX2001。enum 的函数、struct 的 `var self` 函数当值也报 NYX2001。
 - lambda 用到 `Span<T>` 这类 ref struct 的局部变量：C# 不允许（CS8175），还没有 Nyxel 自己的检查，按 NYX2053 内部错误出来。
 - C# 的 `[NotNullWhen]` 这类特性不读：`if string.IsNullOrEmpty(s) { return }` 之后 `s` 仍是 `string?`。收窄只来自 ADR 列的几种写法。

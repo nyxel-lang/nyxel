@@ -212,7 +212,7 @@ let m = Math.Max(1, 2.5)                    // double：只有字面量，用默
 1. 先找有类型的实参（变量、字段、调用结果等）原样传进去、字面量也放得下的重载；字面量能变成数值类型时，不考虑把它装箱成 `object` 的重载。只有一个最合适的就选它，字面量取它的参数类型。
 2. 找不到或者不止一个时，字面量用默认类型（`int` / `double`），按 C# 的规则选。
 3. 还是一个都不适用时，小数字面量也可以变成 `float` / `decimal`（`MathF.Sqrt(2.5)`）。
-- 泛型推断同样：类型实参由有类型的实参推出，字面量跟着它。
+- 泛型推断同样：类型实参由有类型的实参推出，字面量跟着它；只有字面量给出的类型实参用默认类型（`Enumerable.Repeat(0.5, 3)` 是 `double` 的序列）。
 - 调用不看外面期望的类型（同 C#）：`self.speed = Math.Max(self.wave, 0.5)` 是 `double`，要写 `as float`。
 - 跟着 `float` 实参的字面量表达式同样不能有整数相除：`Math.Max(self.speed, 1 / 2)` 是编译错误（ADR-0038）。
 
@@ -620,6 +620,7 @@ let nearest = enemies.MinBy(func(e: Enemy) -> float {
 - 成员函数仍用 `func Name(...)` 声明。
 - 在需要函数类型的地方，`对象.方法` / `类型名.函数` 不带括号就是这个函数本身（ADR-0017）：`slime.Died += self.OnSlimeDied`、`names.Select(Slime.Describe)`。别处不带括号写方法名是编译错误。
 - 调用 `func(...)` 类型的值只按位置传实参（ADR-0049）：它的参数没有名字，`subtract(5, 3)` 可以，`subtract(arg1 = 5, arg2 = 3)`、`subtract(a = 5, b = 3)` 是编译错误（lambda 的参数名不是函数类型的一部分）。C# 里声明的其他委托（`Predicate<T>`、引擎的 `DamageHandler`）的参数名是声明的人起的，照旧能带名字，同 C#。
+- lambda 写出的参数类型和返回类型必须和函数类型的完全一样，`?` 也算，各层都算（ADR-0050）：`let f: func(string?) -> int = func(s: string) = s.Length` 是编译错误（`s` 可能是 null），反过来写 `string?` 给 `func(string)` 也是。不写类型就取函数类型的。
 
 ## 泛型（ADR-0012、ADR-0031）
 

@@ -1,0 +1,39 @@
+import System
+import System.Collections.Generic
+import System.Linq
+
+class Generics {
+    static func Main() {
+        let scores = new List<int>()
+        scores.Add(30)
+        scores.Add(10)
+        scores.Add(20)
+        Console.WriteLine(string.Join(", ", scores))
+
+        // A lambda's parameter types come from the type arguments inferred before it.
+        let high = Enumerable.Where(scores, func(s) = s > 15)
+        let labels = Enumerable.Select(high, func(s) = $"#{s}")
+        Console.WriteLine(string.Join(" ", labels))
+        let total = Enumerable.Aggregate(scores, 0, func(sum, s) = sum + s)
+        Console.WriteLine(total)
+
+        // The literal follows the inferred type (ADR-0037): IndexOf<float>.
+        let weights = new array<float>(3)
+        weights[2] = 0.5
+        Console.WriteLine(Array.IndexOf(weights, 0.5))
+
+        // Written type arguments.
+        let none = Array.Empty<string>()
+        Console.WriteLine(none.Length)
+        let sevens = Enumerable.Repeat<long>(7, 2)
+        Console.WriteLine(string.Join(", ", sevens))
+
+        // A generic function as a value: ToList<int>.
+        let toList: func(array<int>) -> List<int> = Enumerable.ToList
+        Console.WriteLine(toList(new array<int>(2)).Count)
+
+        let scaled = scores.ConvertAll(func(s) = s * 1.5)
+        scaled.Sort(func(a, b) = b.CompareTo(a))
+        Console.WriteLine(string.Join(", ", scaled))
+    }
+}

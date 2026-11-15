@@ -13,7 +13,7 @@ public static class SymbolDisplay
         TypeSymbol type => FormatType(type),
         MethodSymbol { MethodKind: MethodKind.Constructor } constructor =>
             $"init {FormatType(constructor.ContainingType)}({FormatParameters(constructor)})",
-        MethodSymbol method => $"{FormatType(method.ContainingType)}.{method.Name}({FormatParameters(method)})"
+        MethodSymbol method => $"{FormatType(method.ContainingType)}.{method.Name}{FormatTypeArguments(method)}({FormatParameters(method)})"
             + (method.ReturnsVoid ? "" : $" -> {FormatType(method.ReturnType)}"),
         SourceEnumCaseSymbol { HasData: true } dataCase => $"{FormatType(dataCase.ContainingType)}.{dataCase.Name}({string.Join(", ", dataCase.Items.Select(FormatParameter))})",
         FieldSymbol field => $"{FormatType(field.ContainingType)}.{field.Name}",
@@ -43,6 +43,10 @@ public static class SymbolDisplay
         }
         return $"func({string.Join(", ", arguments[..^1].Select(FormatType))}) -> {FormatType(arguments[^1])}";
     }
+
+    /// <summary><c>&lt;T&gt;</c> for a generic method, <c>&lt;int&gt;</c> once its type arguments are known; nothing otherwise.</summary>
+    public static string FormatTypeArguments(MethodSymbol method) =>
+        method.IsGeneric ? $"<{string.Join(", ", method.TypeArguments.Select(FormatType))}>" : "";
 
     private static string FormatParameters(MethodSymbol method) => string.Join(", ", method.Parameters.Select(FormatParameter));
 

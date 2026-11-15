@@ -306,28 +306,43 @@ internal sealed partial class MethodBinder
 
     // Overload resolution ----------------------------------------------------------------------------------------
     //
-    // C#'s rules (the "overload resolution" section of the C# specification), as far as the first slice of M2 needs
-    // them: arguments matched by position and by name, optional parameters, implicit conversions, and the better
-    // function member by better conversion from each argument. Before them, number literals get a step of their own
-    // (ADR-0037). A lambda fits a function type when its body binds with the parameter types (a trial, see
-    // BinderContext.Trial), and the better function type is the one whose return type its inferred one matches best.
-    // Generic functions and 'params' in expanded form beyond zero arguments come later. Tests compare the choice with
-    // Roslyn's (OverloadResolutionTests).
+    // C#'s rules (the "overload resolution" section of the C# specification): arguments matched by position and by
+    // name, optional parameters, implicit conversions, and the better function member by better conversion from each
+    // argument. Before them, number literals get a step of their own (ADR-0037). A lambda fits a function type when its
+    // body binds with the parameter types (a trial, see BinderContext.Trial), and the better function type is the one
+    // whose return type its inferred one matches best. A generic function takes part with the type arguments written
+    // on the call or inferred from the arguments (MethodBinder.Inference.cs), when they satisfy its constraints.
+    // 'params' in expanded form beyond zero arguments comes later. Tests compare the choice with Roslyn's
+    // (OverloadResolutionTests, LambdaTests, GenericTests).
 
     private sealed record Resolution(Symbol Member, ImmutableArray<BoundArgument> Arguments);
 
-    private sealed class Candidate(Symbol member, ImmutableArray<ParameterSymbol> parameters)
+    /// <summary>A member that applies to the arguments; a generic method with its type arguments in place.</summary>
+    private sealed class Candidate(Symbol member, ImmutableArray<ParameterSymbol> parameters, int[] parameterOf, bool usesDefaults)
     {
         public Symbol Member => member;
 
         public ImmutableArray<ParameterSymbol> Parameters => parameters;
 
         /// <summary>For each argument, the index of its parameter.</summary>
-        public int[] ParameterOf { get; set; } = [];
+        public int[] ParameterOf => parameterOf;
 
-        public bool UsesDefaults { get; set; }
+        public bool UsesDefaults => usesDefaults;
 
-        public TypeSymbol ParameterType(int argument) => parameters[ParameterOf[argument]].Type;
+        public bool IsGenericMethod => member is MethodSymbol { IsGeneric: true };
+
+        public TypeSymbol ParameterType(int argument) => parameters[parameterOf[argument]].Type;
+
+        /// <summary>
+        /// The parameter type as declared, before type arguments are put in: <c>T</c> for <c>Repeat&lt;T&gt;</c>'s
+        /// <c>element</c>, and for a member of <c>List&lt;int&gt;</c> the one of <c>List&lt;T&gt;</c>.
+        /// </summary>
+        public TypeSymbol DeclaredParameterType(int argument) => member switch
+        {
+            MethodSymbol method => method.OriginalDefinition.Parameters[parameterOf[argument]].Type,
+            PropertySymbol property => property.OriginalDefinition.Parameters[parameterOf[argument]].Type,
+            _ => ParameterType(argument),
+        };
     }
 
     /// <summary>Which conversions make a candidate applicable in each step of <see cref="Resolve"/> (ADR-0037).</summary>
@@ -364,8 +379,7 @@ internal sealed partial class MethodBinder
         // so Math.Max(speed, 0.5) with a float speed picks Max(float, float). Without exactly one, the literals keep
         // their natural types and C#'s rules choose, so Math.Max(1, 2.5) picks what C# picks. Only when nothing
         // applies may a decimal literal become a float or decimal parameter, as in MathF.Max(count, 0.5).
-        var skippedGeneric = members.Any(m => m is MethodSymbol { IsGeneric: true });
-        var candidates = members.Where(m => m is not MethodSymbol { IsGeneric: true }).ToList();
+        var candidates = members.ToList();
         Candidate? best = null;
         if (arguments.Any(a => a.IsLiteral))
         {
@@ -383,7 +397,7 @@ internal sealed partial class MethodBinder
 
             if (applicable.Count == 0)
             {
-                ReportNotApplicable(syntax, name, members, arguments, skippedGeneric);
+                ReportNotApplicable(syntax, name, members, arguments);
                 return null;
             }
             best = Best(applicable, arguments, rule);
@@ -395,6 +409,10 @@ internal sealed partial class MethodBinder
                 Report(DiagnosticDescriptors.AmbiguousCall, syntax, SymbolDisplay.Format(first.Member), SymbolDisplay.Format(second.Member));
                 return null;
             }
+        }
+        if (best.Member is MethodSymbol { IsGeneric: true } generic && !CheckNullableTypeArguments(generic, syntax))
+        {
+            return null;
         }
 
         var bound = ImmutableArray.CreateBuilder<BoundArgument>();
@@ -419,8 +437,7 @@ internal sealed partial class MethodBinder
         var applicable = new List<Candidate>();
         foreach (var member in members)
         {
-            var candidate = new Candidate(member, ParametersOf(member));
-            if (IsApplicable(candidate, arguments, rule))
+            if (TryCandidate(member, arguments, rule) is { } candidate)
             {
                 applicable.Add(candidate);
             }
@@ -440,9 +457,47 @@ internal sealed partial class MethodBinder
         _ => [],
     };
 
-    private bool IsApplicable(Candidate candidate, ImmutableArray<PendingArgument> arguments, ArgumentRule rule)
+    /// <summary>
+    /// The member as a candidate that applies to the arguments under <paramref name="rule"/>, or null. A generic
+    /// method gets its type arguments inferred first; it applies only when they satisfy its constraints, as in C#.
+    /// </summary>
+    private Candidate? TryCandidate(Symbol member, ImmutableArray<PendingArgument> arguments, ArgumentRule rule)
     {
-        var parameters = candidate.Parameters;
+        var parameters = ParametersOf(member);
+        if (MapArguments(parameters, arguments) is not var (parameterOf, usesDefaults))
+        {
+            return null;
+        }
+        if (member is MethodSymbol { NeedsTypeArguments: true } generic)
+        {
+            if (InferTypeArguments(generic, parameterOf, arguments, literalsFollow: rule == ArgumentRule.LiteralsFollow) is not { } typeArguments)
+            {
+                return null;
+            }
+            member = generic.Construct(typeArguments);
+            parameters = ParametersOf(member);
+        }
+        if (member is MethodSymbol { IsGeneric: true } constructed && ConstraintProblem(constructed) is not null)
+        {
+            return null;
+        }
+        for (var i = 0; i < arguments.Length; i++)
+        {
+            var parameter = parameters[parameterOf[i]];
+            if (parameter.RefKind != RefKind.None || ArgumentConversion(arguments[i], parameter.Type, rule) is null)
+            {
+                return null;
+            }
+        }
+        return new Candidate(member, parameters, parameterOf, usesDefaults);
+    }
+
+    /// <summary>
+    /// Each argument's parameter, by position or by name: null when an argument has none or shares one, or a parameter
+    /// without an argument isn't optional. An unused 'params' parameter gets an empty array, as in C#.
+    /// </summary>
+    private static (int[] ParameterOf, bool UsesDefaults)? MapArguments(ImmutableArray<ParameterSymbol> parameters, ImmutableArray<PendingArgument> arguments)
+    {
         var parameterOf = new int[arguments.Length];
         var used = new bool[parameters.Length];
         for (var i = 0; i < arguments.Length; i++)
@@ -450,27 +505,19 @@ internal sealed partial class MethodBinder
             var index = arguments[i].Name is { } name ? IndexOfParameter(parameters, name) : i;
             if (index < 0 || index >= parameters.Length || used[index])
             {
-                return false;
+                return null;
             }
             used[index] = true;
             parameterOf[i] = index;
-            var parameter = parameters[index];
-            if (parameter.RefKind != RefKind.None || ArgumentConversion(arguments[i], parameter.Type, rule) is null)
-            {
-                return false;
-            }
         }
-        // A parameter without an argument must be optional; an unused 'params' one gets an empty array, as in C#.
         for (var p = 0; p < parameters.Length; p++)
         {
             if (!used[p] && !parameters[p].HasDefaultValue && !parameters[p].IsParams)
             {
-                return false;
+                return null;
             }
         }
-        candidate.ParameterOf = parameterOf;
-        candidate.UsesDefaults = used.Any(u => !u);
-        return true;
+        return (parameterOf, used.Any(u => !u));
     }
 
     private static int IndexOfParameter(ImmutableArray<ParameterSymbol> parameters, string name)
@@ -573,12 +620,55 @@ internal sealed partial class MethodBinder
         {
             return pBetter ? 1 : -1;
         }
-        if (!pBetter && p.UsesDefaults != q.UsesDefaults)
+        if (pBetter)
+        {
+            return 0;
+        }
+        // The same parameter types for the arguments (a generic one's with its type arguments in place): one that
+        // isn't generic is better than one that is, then the one whose declared parameter types are more specific.
+        if (Enumerable.Range(0, arguments.Length).All(i => Conversions.IsSameRuntimeType(p.ParameterType(i), q.ParameterType(i))))
+        {
+            if (p.IsGenericMethod != q.IsGenericMethod)
+            {
+                return p.IsGenericMethod ? -1 : 1;
+            }
+            var specific = Enumerable.Range(0, arguments.Length).Select(i => MoreSpecific(p.DeclaredParameterType(i), q.DeclaredParameterType(i))).ToList();
+            if (specific.Any(s => s > 0) != specific.Any(s => s < 0))
+            {
+                return specific.Any(s => s > 0) ? 1 : -1;
+            }
+        }
+        if (p.UsesDefaults != q.UsesDefaults)
         {
             // Without a difference in the arguments, the one that needs no default values is better.
             return q.UsesDefaults ? 1 : -1;
         }
         return 0;
+    }
+
+    /// <summary>
+    /// C#'s "more specific" between two declared parameter types: a type parameter is less specific than any other
+    /// type; arrays compare their elements, and two types made from the same generic type their type arguments.
+    /// </summary>
+    private static int MoreSpecific(TypeSymbol first, TypeSymbol second)
+    {
+        var (firstOpen, secondOpen) = (first is TypeParameterSymbol, second is TypeParameterSymbol);
+        if (firstOpen || secondOpen)
+        {
+            return firstOpen == secondOpen ? 0 : firstOpen ? -1 : 1;
+        }
+        switch (first, second)
+        {
+            case (ArrayTypeSymbol a, ArrayTypeSymbol b) when a.Rank == b.Rank:
+                return MoreSpecific(a.ElementType, b.ElementType);
+            case (NullableTypeSymbol a, NullableTypeSymbol b):
+                return MoreSpecific(a.UnderlyingType, b.UnderlyingType);
+            case (NamedTypeSymbol a, NamedTypeSymbol b) when a.AllTypeArguments.Length > 0 && ReferenceEquals(a.OriginalDefinition, b.OriginalDefinition):
+                var each = a.AllTypeArguments.Zip(b.AllTypeArguments, MoreSpecific).ToList();
+                return each.Any(s => s > 0) == each.Any(s => s < 0) ? 0 : each.Any(s => s > 0) ? 1 : -1;
+            default:
+                return 0;
+        }
     }
 
     /// <summary>
@@ -669,23 +759,36 @@ internal sealed partial class MethodBinder
         };
     }
 
-    private void ReportNotApplicable(SyntaxNode syntax, string name, ImmutableArray<Symbol> members, ImmutableArray<PendingArgument> arguments, bool skippedGeneric)
+    private void ReportNotApplicable(SyntaxNode syntax, string name, ImmutableArray<Symbol> members, ImmutableArray<PendingArgument> arguments)
     {
-        if (skippedGeneric && members.All(m => m is MethodSymbol { IsGeneric: true }))
+        // With a single candidate, or a single one the arguments can be meant for, say which argument is wrong.
+        var meant = members.Where(m => CouldBeMeant(m, arguments)).ToList();
+        if (members.Length == 1 || meant.Count == 1)
         {
-            Report(DiagnosticDescriptors.NotSupportedYet, syntax, "Calling a generic function");
-            return;
-        }
-        // With a single candidate, say which argument is wrong.
-        if (members.Length == 1)
-        {
-            var parameters = ParametersOf(members[0]);
+            var member = members.Length == 1 ? members[0] : meant[0];
+            var parameters = ParametersOf(member);
             if (arguments.FirstOrDefault(a => a.Name is { } n && parameters.All(p => p.Name != n)) is { } unknown)
             {
-                Report(DiagnosticDescriptors.NoSuchParameter, unknown.Syntax.NameEquals!.Name, SymbolDisplay.Format(members[0]), unknown.Name!);
+                Report(DiagnosticDescriptors.NoSuchParameter, unknown.Syntax.NameEquals!.Name, SymbolDisplay.Format(member), unknown.Name!);
                 return;
             }
-            if (arguments.Length <= parameters.Length && arguments.All(a => a.Name is null))
+            if (member is MethodSymbol { NeedsTypeArguments: true } generic && MapArguments(parameters, arguments) is var (parameterOf, _))
+            {
+                // The type arguments as C# infers them, so that the arguments are checked against the parameters with them.
+                if (InferTypeArguments(generic, parameterOf, arguments, literalsFollow: false) is not { } typeArguments)
+                {
+                    ReportNotInferred(syntax, generic, parameterOf, arguments);
+                    return;
+                }
+                member = generic.Construct(typeArguments);
+                parameters = ParametersOf(member);
+            }
+            if (member is MethodSymbol { IsGeneric: true } constructed && ConstraintProblem(constructed) is { } problem)
+            {
+                ReportConstraintProblem(constructed, syntax, problem);
+                return;
+            }
+            if (member is not MethodSymbol { NeedsTypeArguments: true } && arguments.Length <= parameters.Length && arguments.All(a => a.Name is null))
             {
                 for (var i = 0; i < arguments.Length; i++)
                 {
@@ -711,6 +814,16 @@ internal sealed partial class MethodBinder
                 }
             }
         }
+        // Generic functions the arguments are meant for, that all break the constraints (Enum.Parse<string>): say how.
+        else if (meant.Count > 1 && meant.All(m => m is MethodSymbol { IsGeneric: true }))
+        {
+            var problems = meant.Cast<MethodSymbol>().Select(m => (Method: m, Problem: ConstraintProblemOf(m, arguments))).ToList();
+            if (problems.All(p => p.Problem is not null))
+            {
+                ReportConstraintProblem(problems[0].Method, syntax, problems[0].Problem!.Value);
+                return;
+            }
+        }
         Report(DiagnosticDescriptors.NoMatchingOverload, syntax, name, string.Join(", ", arguments.Select(Describe)));
 
         static string Describe(PendingArgument argument) => argument.Value switch
@@ -718,6 +831,80 @@ internal sealed partial class MethodBinder
             BoundUnboundLambda lambda => LambdaDisplay(lambda.Syntax),
             BoundMethodGroup group => group.Name,
             var value => SymbolDisplay.FormatType(value.Type),
+        };
+    }
+
+    /// <summary>
+    /// Whether the arguments can be meant for a member, for saying what is wrong when nothing applies: each argument
+    /// has a parameter (by position or name), the parameters without one are optional, and a lambda has as many
+    /// parameters as the function type of its parameter.
+    /// </summary>
+    private static bool CouldBeMeant(Symbol member, ImmutableArray<PendingArgument> arguments)
+    {
+        var parameters = ParametersOf(member);
+        if (MapArguments(parameters, arguments) is not var (parameterOf, _))
+        {
+            return false;
+        }
+        for (var i = 0; i < arguments.Length; i++)
+        {
+            if (arguments[i].Value is BoundUnboundLambda lambda
+                && FunctionInvoke(parameters[parameterOf[i]].Type) is { } invoke
+                && invoke.Parameters.Length != lambda.Syntax.ParameterList.Parameters.OfType<ParameterSyntax>().Count())
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>The constraint a generic method's type arguments (written, or inferred as C# does) break; null when they keep them or can't be inferred.</summary>
+    private (TypeParameterSymbol Parameter, TypeSymbol Argument, string Reason)? ConstraintProblemOf(MethodSymbol method, ImmutableArray<PendingArgument> arguments)
+    {
+        if (method.NeedsTypeArguments)
+        {
+            if (MapArguments(ParametersOf(method), arguments) is not var (parameterOf, _)
+                || InferTypeArguments(method, parameterOf, arguments, literalsFollow: false) is not { } typeArguments)
+            {
+                return null;
+            }
+            method = method.Construct(typeArguments);
+        }
+        return ConstraintProblem(method);
+    }
+
+    /// <summary>
+    /// The type arguments of a generic method can't be inferred. When a lambda's body has errors with the parameter
+    /// types known by then, those are what is wrong: they are reported. Otherwise the type arguments are missing, and
+    /// the call has to write them.
+    /// </summary>
+    private void ReportNotInferred(SyntaxNode syntax, MethodSymbol method, int[] parameterOf, ImmutableArray<PendingArgument> arguments)
+    {
+        var known = InferKnownTypes(method, parameterOf, arguments);
+        for (var i = 0; i < arguments.Length; i++)
+        {
+            if (arguments[i].Value is BoundUnboundLambda lambda && FunctionInvoke(known(method.Parameters[parameterOf[i]].Type)) is { } invoke
+                && invoke.Parameters.Length == lambda.Syntax.ParameterList.Parameters.OfType<ParameterSyntax>().Count())
+            {
+                var types = invoke.Parameters.Select(p => p.Type).ToImmutableArray();
+                if (!types.Any(ContainsTypeParameter) && _context.Trial(() => InferLambdaReturnType(lambda.Syntax, types)).HasErrors)
+                {
+                    // Bound for real, without a return type, to report what the trial found.
+                    ReturnedTypes(lambda.Syntax, types);
+                    return;
+                }
+            }
+        }
+        var written = syntax is InvocationExpressionSyntax invocation ? invocation.Expression.ToString() : method.Name;
+        Report(DiagnosticDescriptors.TypeArgumentsNotInferred, syntax, SymbolDisplay.Format(method), written, string.Join(", ", method.TypeParameters.Select(p => p.Name)));
+
+        static bool ContainsTypeParameter(TypeSymbol type) => type switch
+        {
+            TypeParameterSymbol => true,
+            ArrayTypeSymbol array => ContainsTypeParameter(array.ElementType),
+            NullableTypeSymbol nullable => ContainsTypeParameter(nullable.UnderlyingType),
+            NamedTypeSymbol named => named.AllTypeArguments.Any(ContainsTypeParameter),
+            _ => false,
         };
     }
 

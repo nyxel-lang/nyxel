@@ -86,12 +86,31 @@ internal static class Conversions
         !from.IsError && !to.IsError && IsBaseOrInterface(to.NonNullable, from.NonNullable);
 
     /// <summary>
-    /// The same .NET type: identical, or <c>T</c> and <c>T?</c> of a reference type, which C# treats as one type when
-    /// it chooses an overload.
+    /// The same .NET type: identical, or different only in the <c>?</c> of reference types, at any depth
+    /// (<c>string</c> and <c>string?</c>, <c>IEnumerable&lt;string&gt;</c> and <c>IEnumerable&lt;string?&gt;</c>), which C#
+    /// treats as one type when it chooses an overload.
     /// </summary>
-    public static bool IsSameRuntimeType(TypeSymbol a, TypeSymbol b) =>
-        ReferenceEquals(a, b)
-        || (a.IsReferenceType && ReferenceEquals(a.NonNullable, b.NonNullable));
+    public static bool IsSameRuntimeType(TypeSymbol a, TypeSymbol b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+        (a, b) = (WithoutReferenceAnnotation(a), WithoutReferenceAnnotation(b));
+        return a switch
+        {
+            _ when ReferenceEquals(a, b) => true,
+            ArrayTypeSymbol arrayA => b is ArrayTypeSymbol arrayB && arrayA.Rank == arrayB.Rank && IsSameRuntimeType(arrayA.ElementType, arrayB.ElementType),
+            NullableTypeSymbol nullableA => b is NullableTypeSymbol nullableB && IsSameRuntimeType(nullableA.UnderlyingType, nullableB.UnderlyingType),
+            NamedTypeSymbol namedA => b is NamedTypeSymbol namedB && namedA.AllTypeArguments.Length > 0
+                && ReferenceEquals(namedA.OriginalDefinition, namedB.OriginalDefinition)
+                && namedA.AllTypeArguments.Zip(namedB.AllTypeArguments).All(pair => IsSameRuntimeType(pair.First, pair.Second)),
+            _ => false,
+        };
+
+        static TypeSymbol WithoutReferenceAnnotation(TypeSymbol type) =>
+            type is NullableTypeSymbol { IsReferenceType: true } nullable ? nullable.UnderlyingType : type;
+    }
 
     /// <summary>
     /// Whether <c>value is target</c> can be true: the value's type and the target are related by inheritance or an
@@ -154,7 +173,12 @@ internal static class Conversions
         }
         if (to.TypeKind == TypeKind.Interface)
         {
-            return from.AllInterfaces().Any(i => ReferenceEquals(i, to));
+            return (from.TypeKind == TypeKind.Interface && IsVarianceConvertible(from, to))
+                || from.AllInterfaces().Any(i => ReferenceEquals(i, to) || IsVarianceConvertible(i, to));
+        }
+        if (to.TypeKind == TypeKind.Delegate && from.TypeKind == TypeKind.Delegate && IsVarianceConvertible(from, to))
+        {
+            return true;
         }
         for (var type = from.BaseType; type != null; type = type.BaseType)
         {
@@ -164,5 +188,41 @@ internal static class Conversions
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// Whether one constructed interface or delegate converts to another of the same generic type through the
+    /// variance .NET declares (ADR-0031): <c>IEnumerable&lt;Slime&gt;</c> to <c>IEnumerable&lt;Enemy&gt;</c> (<c>out T</c>),
+    /// <c>func(Enemy)</c> to <c>func(Slime)</c> (<c>in T</c>). A type argument that varies must be a reference type,
+    /// as in C#: <c>List&lt;int&gt;</c> is no <c>IEnumerable&lt;object&gt;</c>.
+    /// </summary>
+    public static bool IsVarianceConvertible(TypeSymbol from, TypeSymbol to)
+    {
+        if (from is not NamedTypeSymbol source || to is not NamedTypeSymbol target
+            || ReferenceEquals(source, target) || !ReferenceEquals(source.OriginalDefinition, target.OriginalDefinition))
+        {
+            return false;
+        }
+        var parameters = source.OriginalDefinition.AllTypeParameters;
+        var (sourceArguments, targetArguments) = (source.AllTypeArguments, target.AllTypeArguments);
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            var (a, b) = (sourceArguments[i], targetArguments[i]);
+            var fits = ReferenceEquals(a, b) || parameters[i].Variance switch
+            {
+                VarianceKind.Out => IsReferenceConversion(a, b),
+                VarianceKind.In => IsReferenceConversion(b, a),
+                _ => false,
+            };
+            if (!fits)
+            {
+                return false;
+            }
+        }
+        return true;
+
+        // An identity or implicit reference conversion between reference types, string to string? included.
+        static bool IsReferenceConversion(TypeSymbol a, TypeSymbol b) =>
+            a.IsReferenceType && ClassifyImplicit(a, b) is ConversionKind.Identity or ConversionKind.ImplicitReference or ConversionKind.ImplicitNullable;
     }
 }

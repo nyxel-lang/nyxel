@@ -54,7 +54,29 @@ public abstract class MethodSymbol : Symbol
 
     public virtual ImmutableArray<TypeParameterSymbol> TypeParameters => [];
 
+    /// <summary>
+    /// The type arguments of a generic method with them filled in (<c>Array.Empty&lt;int&gt;</c>, see
+    /// <see cref="Construct"/>); until then, its own type parameters.
+    /// </summary>
+    public virtual ImmutableArray<TypeSymbol> TypeArguments => [.. TypeParameters];
+
     public bool IsGeneric => TypeParameters.Length > 0;
+
+    /// <summary>The generic method a constructed one was made from; the method itself otherwise.</summary>
+    public virtual MethodSymbol ConstructedFrom => this;
+
+    /// <summary>A generic method whose type arguments aren't known yet: a call writes them or they are inferred.</summary>
+    public bool NeedsTypeArguments => IsGeneric && ReferenceEquals(ConstructedFrom, this);
+
+    /// <summary>This generic method with its type arguments: <c>Repeat&lt;T&gt;</c> with <c>int</c> is <c>Repeat&lt;int&gt;</c>.</summary>
+    public MethodSymbol Construct(ImmutableArray<TypeSymbol> typeArguments)
+    {
+        if (!NeedsTypeArguments || typeArguments.Length != TypeParameters.Length)
+        {
+            throw new InvalidOperationException($"{Name} takes {TypeParameters.Length} type arguments, not {typeArguments.Length}, and needs them: {NeedsTypeArguments}.");
+        }
+        return new ConstructedMethodSymbol(this, typeArguments);
+    }
 
     public bool ReturnsVoid => ReturnType.IsVoid;
 
@@ -261,6 +283,70 @@ internal sealed class SubstitutedMethodSymbol(MethodSymbol original, NamedTypeSy
     public override MethodSymbol? OverriddenMethod => original.OverriddenMethod;
 
     public override MethodSymbol OriginalDefinition => original.OriginalDefinition;
+}
+
+/// <summary>A generic method with its type arguments: its parameter and return types have them in place of its type parameters.</summary>
+internal sealed class ConstructedMethodSymbol : MethodSymbol
+{
+    private readonly MethodSymbol _constructedFrom;
+    private readonly TypeMap _map;
+    private ImmutableArray<ParameterSymbol> _parameters;
+
+    public ConstructedMethodSymbol(MethodSymbol constructedFrom, ImmutableArray<TypeSymbol> typeArguments)
+    {
+        _constructedFrom = constructedFrom;
+        TypeArguments = typeArguments;
+        _map = new TypeMap(constructedFrom.TypeParameters, typeArguments);
+    }
+
+    public override ImmutableArray<TypeSymbol> TypeArguments { get; }
+
+    public override MethodSymbol ConstructedFrom => _constructedFrom;
+
+    /// <summary>Puts the type arguments in place of the method's type parameters, as in its parameter types.</summary>
+    internal TypeSymbol Substitute(TypeSymbol type) => _map.Substitute(type);
+
+    public override string Name => _constructedFrom.Name;
+
+    public override MethodKind MethodKind => _constructedFrom.MethodKind;
+
+    public override NamedTypeSymbol ContainingType => _constructedFrom.ContainingType;
+
+    public override Accessibility Accessibility => _constructedFrom.Accessibility;
+
+    public override bool IsStatic => _constructedFrom.IsStatic;
+
+    public override TypeSymbol ReturnType => _map.Substitute(_constructedFrom.ReturnType);
+
+    public override ImmutableArray<ParameterSymbol> Parameters
+    {
+        get
+        {
+            if (_parameters.IsDefault)
+            {
+                _parameters = [.. _constructedFrom.Parameters.Select(p => new SubstitutedParameterSymbol(p, this, _map.Substitute(p.Type)))];
+            }
+            return _parameters;
+        }
+    }
+
+    public override ImmutableArray<TypeParameterSymbol> TypeParameters => _constructedFrom.TypeParameters;
+
+    public override bool IsAbstract => _constructedFrom.IsAbstract;
+
+    public override bool IsVirtual => _constructedFrom.IsVirtual;
+
+    public override bool IsOverride => _constructedFrom.IsOverride;
+
+    public override bool IsAsync => _constructedFrom.IsAsync;
+
+    public override bool IsReadOnly => _constructedFrom.IsReadOnly;
+
+    public override RefKind ReturnRefKind => _constructedFrom.ReturnRefKind;
+
+    public override MethodSymbol? OverriddenMethod => _constructedFrom.OverriddenMethod;
+
+    public override MethodSymbol OriginalDefinition => _constructedFrom.OriginalDefinition;
 }
 
 internal sealed class SubstitutedFieldSymbol(FieldSymbol original, NamedTypeSymbol containingType, TypeMap map) : FieldSymbol

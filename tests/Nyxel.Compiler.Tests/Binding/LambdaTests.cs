@@ -64,6 +64,23 @@ public class LambdaTests
     public void ReportsAMistake(string statements, string expected) =>
         Assert.Equal([expected], DiagnosticsOf(InFunction(statements)));
 
+    // ADR-0050: a type written on a lambda is the function type's exactly, ? included, at any depth.
+    [Theory]
+    [InlineData("let f: func(string?) -> int = func(s: string) = s.Length", "NYX2102 6:39")]
+    [InlineData("let g: func(string) -> int = func(s: string?) = 0", "NYX2102 6:38")]
+    [InlineData("let h: func() -> string = func() -> string? = null", "NYX2103 6:37")]
+    [InlineData("let k: func(List<string?>) = func(xs: List<string>) { }", "NYX2102 6:39")]
+    // The only overload: what is wrong with the lambda is reported.
+    [InlineData("let list = new List<string?>()\nlet n = list.RemoveAll(func(s: string) = s.Length > 2)", "NYX2102 7:32")]
+    public void AWrittenTypeIsTheFunctionTypesExactly(string statements, string expected) =>
+        Assert.Equal([expected], DiagnosticsOf(InFunction(statements)));
+
+    [Theory]
+    [InlineData("let f: func(string?) -> int = func(s) = s?.Length ?? 0")]
+    [InlineData("let f: func(string?) -> int = func(s: string?) -> int = s?.Length ?? 0")]
+    [InlineData("let list = new List<string?>()\nlet n = list.RemoveAll(func(s: string?) = s == null)")]
+    public void AWrittenTypeThatIsTheFunctionTypesBinds(string statements) => BindClean(statements);
+
     // A func(...) has no parameter names: its value takes arguments by position (ADR-0049).
     [Theory]
     [InlineData("let n = f(arg1 = 5, arg2 = 3)", "NYX2110 7:11")]

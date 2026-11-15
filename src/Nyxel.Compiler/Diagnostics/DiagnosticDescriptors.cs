@@ -771,6 +771,15 @@ public static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor NamedArgumentToFunctionValue =
         Error("NYX2110", "The parameters of '{0}' have no names: pass the arguments by position, without '{1} ='.");
 
+    public static readonly DiagnosticDescriptor TypeArgumentsNotInferred =
+        Error("NYX2111", "Can't work out the type arguments of '{0}' from the arguments; write them: '{1}<{2}>(...)'.");
+
+    public static readonly DiagnosticDescriptor ConstraintNotSatisfied =
+        Error("NYX2112", "'{0}' can't be the type argument '{1}' of '{2}': {3}.");
+
+    public static readonly DiagnosticDescriptor TypeArgumentCount =
+        Error("NYX2113", "There is no '{0}' that takes {1}.");
+
     private static DiagnosticDescriptor Error(string id, string messageFormat) =>
         new(id, DiagnosticSeverity.Error, messageFormat);
 }

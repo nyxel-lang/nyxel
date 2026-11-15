@@ -425,17 +425,17 @@ internal sealed class Declarer(BinderContext context)
             return ReferenceEquals(structType, target)
                 || (visited.Add(structType) && StoredMembers(structType).Any(m => Contains(m.Type, target, visited)));
         }
-
-        // A struct enum holds the data of its cases in place too (ADR-0024).
-        static IEnumerable<(string Name, SyntaxNode Location, TypeSymbol Type)> StoredMembers(SourceNamedTypeSymbol type) =>
-            type.GetMembers().SelectMany(m => m switch
-            {
-                SourceFieldSymbol { IsStatic: false } field => [(field.Name, (SyntaxNode)field.Syntax.Identifier, field.Type)],
-                SourcePropertySymbol { IsStatic: false, IsAuto: true } property => [(property.Name, property.Syntax.Identifier, property.Type)],
-                SourceEnumCaseSymbol @case => @case.Items.OfType<SourceParameterSymbol>().Select(i => (i.Name, (SyntaxNode)i.Identifier, i.Type)),
-                _ => [],
-            });
     }
+
+    /// <summary>What a value of a Nyxel type holds: its fields and auto-properties; a struct enum's case data too (ADR-0024).</summary>
+    internal static IEnumerable<(string Name, SyntaxNode Location, TypeSymbol Type)> StoredMembers(SourceNamedTypeSymbol type) =>
+        type.GetMembers().SelectMany(m => m switch
+        {
+            SourceFieldSymbol { IsStatic: false } field => [(field.Name, (SyntaxNode)field.Syntax.Identifier, field.Type)],
+            SourcePropertySymbol { IsStatic: false, IsAuto: true } property => [(property.Name, property.Syntax.Identifier, property.Type)],
+            SourceEnumCaseSymbol @case => @case.Items.OfType<SourceParameterSymbol>().Select(i => (i.Name, (SyntaxNode)i.Identifier, i.Type)),
+            _ => [],
+        });
 
     private SourceMethodSymbol DeclareInit(SourceNamedTypeSymbol type, InitDeclarationSyntax syntax, ImportScope scope)
     {

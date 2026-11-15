@@ -291,8 +291,8 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2099` | lambda 用在要的不是函数类型的地方，参数又没写类型（ADR-0012）。参数都写了类型时 lambda 有自己的类型，照常报 NYX2008 | `let n: int = func(x) = 1` |
 | `NYX2100` | lambda 没有可以转换成的函数类型，参数又没写类型：推不出参数的类型 | `let f = func(x) = x` |
 | `NYX2101` | lambda 的参数个数和要转换成的函数类型不同 | `let f: func(int) -> int = func(a, b) = a` |
-| `NYX2102` | lambda 参数写的类型和函数类型的不同（同 C#，要完全一样） | `let f: func(int) -> int = func(x: string) = 1` |
-| `NYX2103` | lambda 写的返回类型和函数类型的不同 | `let f: func(int) -> int = func(x) -> long = x` |
+| `NYX2102` | lambda 参数写的类型和函数类型的不同（要完全一样，`?` 也算，ADR-0050；C# 不看 `?`） | `let f: func(int) -> int = func(x: string) = 1` |
+| `NYX2103` | lambda 写的返回类型和函数类型的不同（`?` 也算，ADR-0050） | `let f: func(int) -> int = func(x) -> long = x` |
 | `NYX2104` | 没有函数类型、也没写返回类型的 lambda，各个 `return` 的值没有共同的类型 | 一个 `return 1`、一个 `return "x"` |
 | `NYX2105` | 有返回值的 lambda 不是每条路径都 `return`（函数的是 NYX2034） | `func(x) { if x > 0 { return 1 } }` 给 `func(int) -> int` |
 | `NYX2106` | 函数类型没有返回值，lambda 却 `return` 了值 | `let f: func(int) = func(x) { return x }` |
@@ -300,6 +300,9 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2108` | struct 的函数里的 lambda 用了 `self`（同 C# 的 CS1673：lambda 可能在 struct 的值没了以后才执行）；消息建议先存进 `let` | `return func() = self.x` |
 | `NYX2109` | 函数名当值用（ADR-0017）时，没有一个重载的参数和返回类型合得上函数类型 | `let f: func(int) -> int = Math.Max` |
 | `NYX2110` | 调用 `func(...)` 类型的值时写了带名字的实参（ADR-0049：它的参数没有名字，按位置传）；C# 声明的委托不报 | `subtract(arg1 = 5, arg2 = 3)` |
+| `NYX2111` | 泛型函数的类型实参从实参推不出来（同 C# 的 CS0411）；消息给出写类型实参的写法。lambda 的体用已经推出的参数类型绑定有错时，报的是那个错 | `Array.Empty()` |
+| `NYX2112` | 类型实参不满足约束（`class`、`struct`、`unmanaged`、`new()`、基类和接口，同 C# 的 CS0452、CS0453、CS0310、CS0311 等）；或者是 `T?`，而约束排除了 null（ADR-0031，C# 只警告 CS8631） | `Enum.Parse<string>("a")` |
+| `NYX2113` | 名字后面写的类型实参个数，没有一个同名的泛型函数对得上（同 C# 的 CS0305），或者写在了不是函数的成员上 | `Array.Empty<int, int>()` |
 
 ## 不在语法阶段报的
 
