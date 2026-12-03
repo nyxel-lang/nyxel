@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using Nyxel.Compiler.Diagnostics;
 using Nyxel.Compiler.Symbols;
 using Nyxel.Compiler.Syntax;
-using SpecialType = Microsoft.CodeAnalysis.SpecialType;
 
 namespace Nyxel.Compiler.Binding;
 
@@ -243,97 +242,33 @@ internal sealed partial class MethodBinder
     /// The first type argument of a generic method that doesn't satisfy its type parameter's constraints by C#'s rules,
     /// with what is wrong; null when they all do. Such a method doesn't apply to the call, as in C#. A <c>T?</c> where
     /// the constraints rule out null is <see cref="CheckNullableTypeArguments"/>'s: C# only warns about it, so it
-    /// doesn't change which overload is chosen.
+    /// doesn't change which overload is chosen. The constraints of a function of a constructed type
+    /// (<c>Box&lt;Enemy&gt;.Put&lt;U: T&gt;</c>) have the type's arguments in place too.
     /// </summary>
-    private (TypeParameterSymbol Parameter, TypeSymbol Argument, string Reason)? ConstraintProblem(MethodSymbol method)
+    private static (TypeParameterSymbol Parameter, TypeSymbol Argument, string Reason)? ConstraintProblem(MethodSymbol method)
     {
         var map = new TypeMap(method.TypeParameters, method.TypeArguments);
-        for (var i = 0; i < method.TypeParameters.Length; i++)
-        {
-            var (parameter, argument) = (method.TypeParameters[i], method.TypeArguments[i]);
-            if (argument.IsError)
-            {
-                continue;
-            }
-            if (parameter.HasReferenceTypeConstraint && !argument.IsReferenceType)
-            {
-                return (parameter, argument, "it must be a reference type (a class, interface, array or function type)");
-            }
-            if (parameter.HasValueTypeConstraint && (!argument.IsValueType || argument.IsNullable))
-            {
-                return (parameter, argument, "it must be a struct or an enum, without '?'");
-            }
-            if (parameter.HasUnmanagedTypeConstraint && !IsUnmanaged(argument, []))
-            {
-                return (parameter, argument, "it must be a struct with no references in it (no class, string or array, also in its fields)");
-            }
-            if (parameter.HasConstructorConstraint && !CanCreateWithoutArguments(argument))
-            {
-                return (parameter, argument, "it must have a public 'init' without parameters, and not be abstract");
-            }
-            // C# looks past the ? of a reference type here: whether null may go in is CheckNullableTypeArguments's.
-            var source = argument.IsReferenceType ? argument.NonNullable : argument;
-            foreach (var constraint in parameter.ConstraintTypes.Select(map.Substitute))
-            {
-                if (Conversions.ClassifyImplicit(source, constraint.NonNullable) is not (ConversionKind.Identity or ConversionKind.ImplicitReference or ConversionKind.Boxing))
-                {
-                    return (parameter, argument, $"it must be, inherit from or implement '{SymbolDisplay.FormatType(constraint)}'");
-                }
-            }
-        }
-        return null;
+        var outer = (method.ContainingType as ConstructedNamedTypeSymbol)?.TypeMap;
+        return Constraints.Problem(method.TypeParameters, method.TypeArguments, t => outer is null ? map.Substitute(t) : outer.Substitute(map.Substitute(t)));
     }
 
     /// <summary>
-    /// A <c>T?</c> of a reference type as the type argument of a type parameter whose constraints rule out null
-    /// (ADR-0031: C# warns, CS8631; Nyxel reports it). Checked on the method a call has chosen.
+    /// A type argument that may be null for a type parameter whose constraints rule out null (ADR-0031: C# warns,
+    /// CS8631; Nyxel reports it). Checked on the method a call has chosen.
     /// </summary>
     private bool CheckNullableTypeArguments(MethodSymbol method, SyntaxNode syntax)
     {
-        for (var i = 0; i < method.TypeParameters.Length; i++)
+        if (Constraints.NullableArgumentProblem(method.TypeParameters, method.TypeArguments) is not var (parameter, argument))
         {
-            var (parameter, argument) = (method.TypeParameters[i], method.TypeArguments[i]);
-            if (argument is { IsNullable: true, IsReferenceType: true } && !parameter.AllowsNullableArgument)
-            {
-                Report(DiagnosticDescriptors.ConstraintNotSatisfied, syntax, SymbolDisplay.FormatType(argument), parameter.Name, SymbolDisplay.Format(method.ConstructedFrom),
-                    $"it may be null, and the constraints of '{parameter.Name}' rule null out; check the value first");
-                return false;
-            }
+            return true;
         }
-        return true;
+        Report(DiagnosticDescriptors.ConstraintNotSatisfied, syntax, SymbolDisplay.FormatType(argument), parameter.Name, SymbolDisplay.Format(method.ConstructedFrom),
+            Constraints.NullableArgumentReason(parameter, argument));
+        return false;
     }
 
     private void ReportConstraintProblem(MethodSymbol method, SyntaxNode syntax, (TypeParameterSymbol Parameter, TypeSymbol Argument, string Reason) problem) =>
         Report(DiagnosticDescriptors.ConstraintNotSatisfied, syntax, SymbolDisplay.FormatType(problem.Argument), problem.Parameter.Name, SymbolDisplay.Format(method.ConstructedFrom), problem.Reason);
-
-    /// <summary>
-    /// For the <c>unmanaged</c> constraint: a struct or enum that holds no references, also in its fields. A .NET
-    /// struct is as Roslyn says; a generic one counts when its type arguments do.
-    /// </summary>
-    private static bool IsUnmanaged(TypeSymbol type, HashSet<TypeSymbol> visited)
-    {
-        if (type.IsNullable || !type.IsValueType)
-        {
-            return false;
-        }
-        if (type.TypeKind == TypeKind.Enum || Conversions.IsNumeric(type.SpecialType) || type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char)
-        {
-            return true;
-        }
-        return type switch
-        {
-            SourceNamedTypeSymbol source => !visited.Add(source) || Declarer.StoredMembers(source).All(m => IsUnmanaged(m.Type, visited)),
-            MetadataNamedTypeSymbol metadata => metadata.RoslynSymbol.IsUnmanagedType,
-            NamedTypeSymbol { OriginalDefinition: MetadataNamedTypeSymbol } constructed => constructed.TypeArguments.All(a => IsUnmanaged(a, visited)),
-            _ => false,
-        };
-    }
-
-    /// <summary>For the <c>new()</c> constraint: a struct, or a class that isn't abstract and has a public <c>init</c> without parameters.</summary>
-    private static bool CanCreateWithoutArguments(TypeSymbol type) =>
-        type.IsValueType
-        || (type is NamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false } named
-            && named.GetMembers(MethodSymbol.ConstructorName).OfType<MethodSymbol>().Any(c => !c.IsStatic && c.Parameters.Length == 0 && c.Accessibility == Accessibility.Public));
 
     // Function names as values ------------------------------------------------------------------------------------
 

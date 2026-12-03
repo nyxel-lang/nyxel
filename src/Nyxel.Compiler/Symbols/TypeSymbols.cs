@@ -37,11 +37,20 @@ public abstract class TypeSymbol : Symbol
 
     public virtual ImmutableArray<NamedTypeSymbol> Interfaces => [];
 
-    /// <summary>A struct or enum, or a <c>T?</c> of one (the .NET <c>Nullable&lt;T&gt;</c>).</summary>
-    public bool IsValueType => TypeKind is TypeKind.Struct or TypeKind.Enum || this is NullableTypeSymbol { UnderlyingType.IsValueType: true };
+    /// <summary>
+    /// A struct or enum, a type parameter constrained to one (<c>struct</c>, <c>unmanaged</c>), or a <c>T?</c> of one
+    /// (the .NET <c>Nullable&lt;T&gt;</c>).
+    /// </summary>
+    public bool IsValueType => TypeKind is TypeKind.Struct or TypeKind.Enum
+        || this is TypeParameterSymbol { HasValueTypeConstraint: true }
+        || this is NullableTypeSymbol { UnderlyingType.IsValueType: true };
 
-    /// <summary>A class, interface, function type or array, or a <c>T?</c> of one.</summary>
+    /// <summary>
+    /// A class, interface, function type or array, a type parameter known to be one (<c>class</c>, a base class), or a
+    /// <c>T?</c> of one. A type parameter without such a constraint is neither a value type nor a reference type.
+    /// </summary>
     public bool IsReferenceType => TypeKind is TypeKind.Class or TypeKind.Interface or TypeKind.Delegate or TypeKind.Array
+        || this is TypeParameterSymbol { IsKnownReferenceType: true }
         || this is NullableTypeSymbol { UnderlyingType.IsReferenceType: true };
 
     /// <summary><c>T?</c>: a value of this type may be null (ADR-0009).</summary>
@@ -314,6 +323,9 @@ public abstract class TypeParameterSymbol : TypeSymbol
     /// <summary>A <c>new()</c> constraint: the argument can be created without arguments.</summary>
     public virtual bool HasConstructorConstraint => false;
 
+    /// <summary>A <c>notnull</c> constraint (ADR-0031): the argument is any type that can't be null.</summary>
+    public virtual bool HasNotNullConstraint => false;
+
     /// <summary>The base class, interfaces and other type parameters the argument must convert to.</summary>
     public virtual ImmutableArray<TypeSymbol> ConstraintTypes => [];
 
@@ -324,7 +336,60 @@ public abstract class TypeParameterSymbol : TypeSymbol
     /// </summary>
     public virtual bool AllowsNullableArgument => true;
 
+    /// <summary>
+    /// A value of the type parameter may be null: nothing rules out a <c>T?</c> as its argument (ADR-0031), so its
+    /// members are used once it is checked. Only Nyxel's own type parameters say so; .NET's are only ever seen with
+    /// their arguments in place.
+    /// </summary>
+    public virtual bool MayBeNull => false;
+
     public virtual VarianceKind Variance => VarianceKind.None;
+
+    /// <summary>
+    /// The argument is a reference type, as C# knows it: a <c>class</c> constraint, a base class, or a type parameter
+    /// that is one.
+    /// </summary>
+    public bool IsKnownReferenceType => HasReferenceTypeConstraint || ConstraintTypes.Any(c => c switch
+    {
+        TypeParameterSymbol other => other.IsKnownReferenceType,
+        { TypeKind: TypeKind.Class } baseClass => baseClass.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum),
+        _ => false,
+    });
+
+    /// <summary>
+    /// The class whose members a value of the type parameter has: its base class constraint, that of a type parameter
+    /// it is constrained to, <c>ValueType</c> for a struct and <c>object</c> otherwise (C#'s effective base class).
+    /// </summary>
+    public override NamedTypeSymbol? BaseType =>
+        ConstraintTypes.OfType<NamedTypeSymbol>().FirstOrDefault(c => c.TypeKind == TypeKind.Class)
+        ?? ConstraintTypes.OfType<TypeParameterSymbol>().Select(p => p.BaseType).FirstOrDefault(b => b is not null && b.SpecialType != SpecialType.System_Object)
+        ?? Table?.GetSpecialType(HasValueTypeConstraint ? SpecialType.System_ValueType : SpecialType.System_Object);
+
+    /// <summary>The interfaces among the constraints, and those of the type parameters it is constrained to.</summary>
+    public override ImmutableArray<NamedTypeSymbol> Interfaces =>
+        [.. ConstraintTypes.OfType<NamedTypeSymbol>().Where(c => c.TypeKind == TypeKind.Interface)
+            .Concat(ConstraintTypes.OfType<TypeParameterSymbol>().SelectMany(p => p.Interfaces)).Distinct()];
+
+    /// <summary>The type parameters it is constrained to, and theirs: a value converts to each of them (C#'s <c>T : U</c>).</summary>
+    public IEnumerable<TypeParameterSymbol> ConstraintTypeParameters()
+    {
+        var seen = new HashSet<TypeParameterSymbol>(ReferenceEqualityComparer.Instance);
+        var pending = new Stack<TypeParameterSymbol>(ConstraintTypes.OfType<TypeParameterSymbol>());
+        while (pending.TryPop(out var next))
+        {
+            if (seen.Add(next))
+            {
+                yield return next;
+                foreach (var further in next.ConstraintTypes.OfType<TypeParameterSymbol>())
+                {
+                    pending.Push(further);
+                }
+            }
+        }
+    }
+
+    /// <summary>The symbol table, for <c>object</c> and <c>ValueType</c>.</summary>
+    internal abstract SymbolTable? Table { get; }
 }
 
 /// <summary>

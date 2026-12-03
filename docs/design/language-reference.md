@@ -663,7 +663,52 @@ let biggest = Max(a = 3, b = 7)        // T 推断为 int
 ```
 
 - `<T>` 同 C#；类型实参推断同 C#。
-- 约束写在 `<>` 里，冒号后是类型；多个约束用 `and`。特殊约束 `class`、`struct`、`unmanaged`、`notnull`、`new()`。
+- 约束写在 `<>` 里，冒号后是类型；多个约束用 `and`。特殊约束 `class`、`struct`、`unmanaged`、`notnull`、`new()`。顺序同 C#：`class`、`struct`、`unmanaged`、`notnull`、基类最多一个，写在最前；接口和别的类型参数在中间；`new()` 最后，不和 `struct` 一起。
+- 写出的泛型类型要满足约束：`Pool<int>` 在 `T: class` 时是错误，同调用泛型函数。
+
+### 泛型类型里的名字（ADR-0053）
+
+```nyxel
+class Pool<T: class> {
+    static var created: int = 0
+    func Make(self) -> T {
+        Pool<T>.created += 1          // 不能写 Pool.created
+        ...
+    }
+    func Put<T>(self, item: T) { }        // 错误：T 已经是 Pool 的类型参数
+}
+```
+
+- 静态成员经类型名（ADR-0008），泛型类型的名字包括类型实参，在它自己里面也写全：`Pool<T>.created`。.NET 里每个 `Pool<X>` 各有一份静态字段，`Pool<Slime>.created` 和 `Pool<Bat>.created` 是两个变量。
+- 类型参数不能和外层类型的类型参数同名，不能和所属的类型或函数同名，同一个列表里不能重复（同 ADR-0036 的“一个名字只指一个东西”）；函数的参数不能和它的类型参数同名（ADR-0035）。
+- 待定：同一个命名空间里同时声明 `Pool` 和 `Pool<T>`（C# 可以，`Action` 和 `Action<T>`）。现在是错误（NYX2032）。
+
+### 对 T 的值能做什么（ADR-0031、ADR-0052、ADR-0053）
+
+```nyxel
+static func IndexOf<T>(items: List<T>, target: T) -> int {
+    for i in 0..<items.Count {
+        if items[i] == target { return i }        // .NET 的相等
+    }
+    return -1
+}
+
+static func Make<T: new()>() -> T = new T()
+
+static func TickAll<T: ICooldown>(items: List<T>, dt: float) {
+    for i in 0..<items.Count {
+        var item = items[i]                        // T 可能是 struct：在 var 里改，再放回去
+        item.Tick(dt)
+        items[i] = item
+    }
+}
+```
+
+- 成员来自约束：基类的（没有基类约束时是 `object` 的）和接口的。T 的静态成员（C# 11 的 `T.Zero`）暂时不能用。
+- `==` / `!=` 对什么约束的 T 都能用，意思是 .NET 的“相等”，同 `Dictionary` 判断键：`EqualityComparer<T>.Default.Equals(a, b)`。T 是 Nyxel 的 struct、enum、`string`、没重写 `Equals` 的 class 时，结果和直接写 `==` 一样；重写了 `Equals` 的 class 按 `Equals`，float 的两个 NaN 算相等。`<`、`>` 这些要约束给的函数（`a.CompareTo(b)`）。
+- `new T()` 只在有 `new()` 约束时能写，不带实参；`T: struct`、`T: unmanaged` 光有它们不行。填给 `new()` 的类型要在 Nyxel 里能写 `new X()`：有不带参数的公开 `init` 的 class，C# 的 struct，没写 `init` 或有不带参数的公开 `init` 的 Nyxel struct。写了带参数 `init` 的 Nyxel struct 不行，它必须经过那个 `init` 创建（同 ADR-0023 的数组）。调用 .NET 带 `new()` 约束的泛型函数也按这条查。
+- 不知道是 class 的 T 可能是 struct：在不能改的值上（参数、`let`、`for` 的变量）调用接口里 `var self` 的函数是错误，同 struct（ADR-0052 决策 5）；调用 .NET 接口的函数、又不用返回值，同 C# 里没标 `readonly` 的 struct 方法（ADR-0032 决策 3）。有 `class` 约束的 T 没有这些限制。
+- `x is Enemy` 收窄 T 的值，同别的值。
 
 ### 泛型和空值（ADR-0031）
 
@@ -683,9 +728,9 @@ static func Find<T>(items: List<T>, ...) -> T?   // 错误：T 可能是 int，�
 ```
 
 - 写 `T?` 时，约束里要看得出 T 是 class 还是 struct：`class` 或基类（`T: Enemy`）时 `T?` 是可能为 null 的引用；`struct` 或 `unmanaged` 时是 `Nullable<T>`。没约束、只有 `notnull` 或只有接口约束时写 `T?` 是编译错误。所以 `T?` 永远表示“可能是 null”，`return null` 照常写；Nyxel 没有 `default`。
-- 实现或重写 .NET 成员时，签名里有没约束的 `T?`（`IComparer<T>.Compare(x: T?, y: T?)`）照签名写，含义同 C#。
+- 实现或重写 .NET 成员时，签名里有没约束的 `T?`（`IComparer<T>.Compare(x: T?, y: T?)`）照签名写，含义同 C#。（还没实现：现在报 NYX2143，泛型类型暂时实现不了这样的 .NET 接口。）
 - 调用 .NET 里返回没约束 `T?` 的方法同 C#：`list.FirstOrDefault()` 在 `List<int>` 上返回 int（没有时是 0），在 `List<Enemy>` 上返回 `Enemy?`。
-- 没约束的 T 可以代入可空类型（`List<Enemy?>`），所以 T 的值可能是 null，调用它的成员前要先检查。
+- 没约束的 T 可以代入可空类型（`List<Enemy?>`），所以 T 的值可能是 null，调用它的成员前要先检查：局部变量和参数 `if x != null { ... }`，或者 `x?.Name()`。`notnull`、`class`、`struct`、基类或接口约束都排除了 null。可能是 null 的 T 也不能填给排除了 null 的类型参数（`Dictionary<T, int>` 的键）。
 - `notnull`：T 可以是任何不可空的类型。有 `class`、`struct`、基类或接口约束的 T 本来就不能代入可空类型。
 - 元素类型是 T 的数组要写 `element`，元素类型是 `T?` 的可以直接创建，见“数组”。
 
@@ -743,6 +788,7 @@ class Slime : Enemy {
 ```
 
 - 重写的参数列表照抄基类的（ADR-0052）：参数名一样，默认值也写得一样，基类没有默认值的不能加；`out` / `ref` / `in` 也一样。所以同一个函数经哪种类型的变量调用，带名字的实参、省略的实参都一样。实现接口的函数照抄接口的。
+- 泛型函数的重写和实现照抄类型参数（ADR-0053）：个数、名字、约束都一样，`public override func Pick<T: IComparable<T>>(self, a: T, b: T) -> T`。泛型基类的成员按类型实参代进去照抄：`class Scores : Store<int>` 重写 `Best(self) -> T` 写 `Best(self) -> int`。
 - 类型和基类的完全一样，`?` 也算；只有返回类型可以去掉最外层引用类型的 `?`（重写的承诺得更多；`int?` 是另一个 .NET 类型，不行），属性没有 `set` 时同样。经子类调用按子类写的类型：`slime.ToString()` 是 `string`，经 `object` 调用是 `string?`。返回类型不能换成子类。
 - 可见性和基类一致（ADR-0015）：基类是 `protected virtual` 就写 `protected override`。
 - 子类不能声明和基类成员同名的成员，`override` 除外（ADR-0052）：忘写 `override` 的 `func Update` 是编译错误（C# 只警告，结果是引擎永远调不到它）；参数不同的同名函数、同名的字段和属性也是，诊断提示换个名字。只算子类看得见的（`public`、`protected`），基类的私有成员不算。
@@ -1376,6 +1422,7 @@ if target == self.player { ... }         // class：是不是同一个对象
 - struct 的字段逐个用 .NET 的 `Equals` 比，同 C# 的 `record struct`：class 类型的字段比引用（两个内容一样的 `List` 不相等），float 字段两个 NaN 算相等。
 - 编译器给 struct 生成 `IEquatable<T>`、`Equals`、`GetHashCode`、`==`、`!=`，C# 那边也能用。struct 和 enum 不能自己写 `Equals`、`GetHashCode`；要别的比较方式就写普通方法。
 - class 可以照 C# 重写 `Equals` / `GetHashCode`（影响字典和 `Contains`），`==` 仍然比引用。
+- 类型参数的值的 `==` 是 .NET 的 `Equals`，什么约束都能用，见“泛型”（ADR-0053）。
 - 和 `null` 比较见“空值”。
 - 待定：struct 自定义相等。
 

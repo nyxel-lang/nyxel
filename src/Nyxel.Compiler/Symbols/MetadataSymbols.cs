@@ -461,6 +461,10 @@ internal sealed class MetadataTypeParameterSymbol(SymbolTable table, CodeAnalysi
 
     public override bool HasConstructorConstraint => parameter.HasConstructorConstraint;
 
+    public override bool HasNotNullConstraint => parameter.HasNotNullConstraint;
+
+    internal override SymbolTable Table => table;
+
     /// <summary>Read lazily: a constraint such as <c>IComparable&lt;T&gt;</c> refers to the parameter itself.</summary>
     public override ImmutableArray<TypeSymbol> ConstraintTypes
     {

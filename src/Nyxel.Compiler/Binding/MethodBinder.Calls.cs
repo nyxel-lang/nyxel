@@ -202,7 +202,25 @@ internal sealed partial class MethodBinder
             return new BoundArrayCreation(syntax, array, lengths);
         }
 
-        var named = (NamedTypeSymbol)type;
+        if (type is TypeParameterSymbol typeParameter)
+        {
+            // Only with the constraint new(), and without arguments (ADR-0012, ADR-0053): T may be a Nyxel struct whose
+            // init can't be skipped, so 'struct' alone isn't enough.
+            var problem = arguments.Length > 0 ? $"a type parameter is created without arguments, 'new {typeParameter.Name}()'"
+                : !typeParameter.HasConstructorConstraint ? $"add the constraint 'new()' to '{typeParameter.Name}' (ADR-0053)"
+                : null;
+            if (problem is not null)
+            {
+                Report(DiagnosticDescriptors.CannotCreate, syntax.Type, typeParameter.Name, problem);
+                return Bad(syntax);
+            }
+            return new BoundTypeParameterCreation(syntax, typeParameter);
+        }
+        if (type is not NamedTypeSymbol named)
+        {
+            Report(DiagnosticDescriptors.CannotCreate, syntax.Type, SymbolDisplay.FormatType(type), "it isn't a class or struct");
+            return Bad(syntax);
+        }
         var reason = named.IsStatic ? "it is a static class"
             : named.TypeKind == TypeKind.Interface ? "it is an interface"
             : named.TypeKind == TypeKind.Enum ? "it is an enum"
@@ -218,7 +236,7 @@ internal sealed partial class MethodBinder
         var constructors = named.GetMembers(MethodSymbol.ConstructorName).OfType<MethodSymbol>().Where(c => !c.IsStatic).ToImmutableArray();
         // new S() of a C# struct is all zeros. A Nyxel struct that declares an init can only be made through it
         // (ADR-0013): zeros would skip it, as for arrays (ADR-0023).
-        if (named.IsValueType && named is not SourceNamedTypeSymbol && arguments.Length == 0 && !constructors.Any(c => c.Parameters.Length == 0))
+        if (named.IsValueType && !Constraints.IsNyxelType(named) && arguments.Length == 0 && !constructors.Any(c => c.Parameters.Length == 0))
         {
             return new BoundObjectCreation(syntax, named, null, []);
         }
@@ -269,7 +287,7 @@ internal sealed partial class MethodBinder
     /// </summary>
     private static bool ZeroIsValid(TypeSymbol element) =>
         element.IsError || element.IsNullable || element.TypeKind == TypeKind.Enum
-        || (element.TypeKind == TypeKind.Struct && element is not SourceNamedTypeSymbol)
+        || (element.TypeKind == TypeKind.Struct && !Constraints.IsNyxelType(element))
         || (element is SourceNamedTypeSymbol { IsDataEnum: true, TypeKind: TypeKind.Struct } structEnum && structEnum.Cases.FirstOrDefault() is { HasData: false });
 
     private BoundExpression BindElementAccess(ElementAccessExpressionSyntax syntax)

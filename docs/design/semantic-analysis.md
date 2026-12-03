@@ -72,7 +72,7 @@ Symbol（Name、Kind、ContainingSymbol、Accessibility、Locations）
 - 查名字时从里往外：块（局部变量）→ 函数（参数）→ 文件（导入、别名）→ 命名空间 → 全局。
   - 函数里的作用域是 `MethodBinder` 的一个作用域栈，每个块压一层；同名检查（ADR-0036）就是声明时把整个栈查一遍。
   - 文件那一层是 `ImportScope`：所在命名空间和外层的类型，然后是导入的命名空间、`under` 别名，再是命名空间名；两个导入都有同一个类型时报 NYX2006。
-  - 类型参数等泛型做到时再加进来。
+  - 泛型类型和函数里，类型参数在最里面一层（`ImportScope.WithTypeParameters` / `ForMember`）：先找函数的，再找类型的，然后才是命名空间里的类型。`MethodBinder` 和第 4 遍声明成员时都用带类型参数的那个作用域。
 - 不带接收者的名字只找局部变量和参数（ADR-0008），成员一律经 `self.` 或类型名。所以类型的 Binder 只提供类型参数和嵌套类型，不提供字段和方法。
 - `x.Name` 看 `x` 是什么：命名空间里找类型和子命名空间；类型上找静态成员、enum case、嵌套类型；值上找实例成员，`super.Name` 在基类型上找（见“继承和接口”）。找不到（调用时是找不到能调用的，或者自己的函数一个都不适用）再按层找扩展，类型上找 C# 14 extension 块的静态成员（ADR-0051，见“实现状态”）。
 - 同一个名字既可能是类型也可能是值时（`Slime.Killed` 里的 `Slime`），先按值找，找不到再按类型找，同 C#。
@@ -200,8 +200,8 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - `Symbols/`：`Symbol` 和各种类型、成员；`SymbolTable` 包装 Roslyn 读出的元数据，管数组类型；源码符号在 `SourceSymbols.cs`；`SymbolDisplay` 用 Nyxel 的写法显示名字。
 - `Binding/`：`Declarer`（第 1 到 4 遍）、`ImportScope`、`MethodBinder`（第 5 遍，按语句、表达式、调用分文件）、`Conversions`、`FlowAnalysis`、绑定树的节点和打印。
 - `NyxelCompilation`：`Create`、`GetDiagnostics`、`EmitCSharp`、`Emit`。
-- 语义诊断 NYX2001 到 NYX2140（diagnostics.md“语义”）。
-- 测试：`BinderTests`、`SemanticErrorTests`、`NullSafetyTests`、`PropertyAndStructTests`、`EnumAndConstantTests`、`DataEnumTests`、`MatchTests`、`LambdaTests`、`GenericTests`、`OverloadResolutionTests`（30 个调用和 Roslyn 对照，`LambdaTests` 另有 16 个带 lambda 的，`GenericTests` 另有 48 个调用泛型函数的，`ExtensionTests` 另有 30 个调用扩展的，比较选中的函数和类型实参）、`InheritanceTests`、`ProgramTests`。
+- 语义诊断 NYX2001 到 NYX2145（diagnostics.md“语义”）。
+- 测试：`BinderTests`、`SemanticErrorTests`、`NullSafetyTests`、`PropertyAndStructTests`、`EnumAndConstantTests`、`DataEnumTests`、`MatchTests`、`LambdaTests`、`GenericTests`、`OverloadResolutionTests`（30 个调用和 Roslyn 对照，`LambdaTests` 另有 16 个带 lambda 的，`GenericTests` 另有 48 个调用泛型函数的，`ExtensionTests` 另有 30 个调用扩展的，比较选中的函数和类型实参）、`InheritanceTests`、`GenericDeclarationTests`、`ProgramTests`。
 
 ### 空值和收窄（2026-11-06）
 
@@ -318,7 +318,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 
 ### 泛型函数（2026-11-14，ADR-0012、ADR-0031、ADR-0037）
 
-调用 .NET 的泛型函数，类型实参推出来或者写出来。Nyxel 自己声明泛型类型和函数还没做（NYX2001）。
+调用 .NET 的泛型函数，类型实参推出来或者写出来。Nyxel 自己声明的泛型函数走同一套推断和重载决议，见下一节“Nyxel 自己声明的泛型”。
 
 - **符号**：类型参数带着约束（`class`、`struct`、`unmanaged`、`new()`、`notnull`，基类、接口和别的类型参数）和协变 / 逆变，从 Roslyn 读（`MetadataTypeParameterSymbol`）。填好类型实参的泛型函数是 `ConstructedMethodSymbol`（`MethodSymbol.Construct`），参数和返回类型换成类型实参；`NeedsTypeArguments` 是还没填的。`List<int>` 上的 `ConvertAll<TOutput>` 先由类型换掉 `T`，再由调用填 `TOutput`。
 - **推断**：C# 规范“类型推断”一节（取自 csharpstandard 的 expressions.md，加上 C# 10 lambda 显式返回类型的那条）。上下界和固定在 `TypeInferrer`，两个阶段在 `MethodBinder.Inference.cs`：
@@ -352,7 +352,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 
 ### 继承和接口（2026-11-15，ADR-0008、ADR-0013、ADR-0015、ADR-0029、ADR-0052）
 
-类、struct、接口、`struct enum` / `class enum` 冒号后面的类型，`virtual` / `override` / `abstract` / `sealed`，`super.` 和 `init super(...)`。Nyxel 自己声明泛型类型还没做（NYX2001）。代码在 `Declarer.Inheritance.cs`、`MethodBinder.Inheritance.cs`。
+类、struct、接口、`struct enum` / `class enum` 冒号后面的类型，`virtual` / `override` / `abstract` / `sealed`，`super.` 和 `init super(...)`。泛型基类和接口的成员是代进了类型实参的（`SubstitutedMethodSymbol` 等），按它们比；重写泛型函数见“Nyxel 自己声明的泛型”。代码在 `Declarer.Inheritance.cs`、`MethodBinder.Inheritance.cs`。
 
 - **符号**：`SourceNamedTypeSymbol` 有 `Interfaces`（`DeclaredInterfaces`）、`IsAbstract`（`abstract class` 和接口）、`IsSealed`（`sealed class`，struct 和四种 enum 也是）。struct 的基类型是 `ValueType`，同 .NET（原来是 `object`）；接口没有基类型，成员查找按接口和它继承的接口找（`LookupMembers` 原来就这样）。函数和属性的 `IsVirtual`、`IsOverride`、`IsAbstract`、`IsSealed` 读修饰符，访问器读所在属性的；接口里的实例成员是 abstract 的、公开的（不写可见性）。`OverriddenMethod` / `OverriddenProperty` 由声明那一遍找到后填上（`DeclaredOverriddenMethod`）。元数据的属性也读这几项和访问器各自的可见性。`IsAuto` 不再包括 abstract 和接口的属性：访问器没有体不等于编译器存值。
 - **第 3 遍**（`DeclareBaseList`）：绑定冒号后面的类型，查 NYX2118（class 的基类写最前、只有一个、能被继承；struct、接口、带数据的 enum 只写接口；`public` 类型的基类型也 `public`）和 NYX2120。之后 `BreakInheritanceCycles` 查环（NYX2119），在闭合环的那个类型上断开，后面沿基类型走的代码（成员查找、`AllInterfaces`、转换）才走得完。类型上的修饰符在第 1 遍查（`CheckTypeModifiers`，NYX2117）。
@@ -370,6 +370,30 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
   - `protected` 的实例成员经别的值用（`CheckProtectedReceiver`）：值的类型要是本类型或它的子类，同 C# 的 CS1540，否则 NYX2140。
 - **降级**见 lowering.md“继承和接口”。
 - 对照 C# 的行为用 Roslyn 确认过（重写换参数名和默认值时按静态类型取、隐藏只警告、跨层重载选子类的 `Add(object)`、`ToString` 去掉 `?`），见 ADR-0052 背景。`InheritanceTests` 在测试里编译一个 C# 库，有 abstract 基类、重载的 virtual 方法、带事件的接口；一个测试把继承它的 Nyxel 类和库一起运行，C# 调到 Nyxel 的重写。
+
+### Nyxel 自己声明的泛型（2026-11-24，ADR-0012、ADR-0031、ADR-0052、ADR-0053）
+
+泛型的 class、struct、接口和函数。代码在 `Declarer.Generics.cs`、`Constraints.cs`，函数体里的在 `MethodBinder` 各处。
+
+- **符号**：`SourceTypeParameterSymbol` 属于一个类型或函数，带着约束（`SpecialConstraints` 的 `class`、`struct`、`unmanaged`、`notnull`、`new()` 和约束的类型）。`TypeParameterSymbol` 上的几个推导出来的属性给 Binder 用，.NET 的类型参数也一样：
+  - `IsValueType` / `IsReferenceType`：有 `struct` / `unmanaged` 约束是值类型；有 `class`、基类约束、或者约束到这样的类型参数是引用类型（C# 的 known to be a reference type）。都没有的两个都不是。
+  - `BaseType`：C# 的 effective base class，基类约束、约束到的类型参数的基类，否则 `ValueType`（struct）或 `object`。`Interfaces` 是接口约束和约束到的类型参数的接口。所以成员查找、转换、`AllInterfaces` 不用为类型参数另写一套。
+  - `AllowsNullableArgument`（源码的：没有排除 null 的约束）和 `MayBeNull`（源码的类型参数才有：值可能是 null）。
+- **泛型类型**：第 1 遍和类型一起声明类型参数（`DeclareTypeParameters`，查 NYX2142），第 3 遍先绑定所有类型的约束（`DeclareConstraints`，C# 的规则，NYX2144，环在 `BreakConstraintCycles` 断开），再绑定冒号后面的类型。`Pool<Slime>` 是 `ConstructedNamedTypeSymbol`，成员是代进了类型实参的，同 .NET 的泛型类型。泛型函数的类型参数在第 4 遍和签名一起声明，约束绑完才绑参数和返回类型。
+- **写出的类型满足约束**：`ImportScope` 构造泛型类型时交给 `BinderContext.CheckConstraints`，查 `Constraints.Problem` 和 `NullableArgumentProblem`（NYX2112）。第 3 遍还没绑完全部约束，这时写出的类型（冒号后面、约束里）先排队，绑完再查（`ConstraintsDeclared`）；函数的约束里互相提到时同样先排队。
+- **`T?`**（ADR-0031 决策 1）：`ImportScope.BindType` 碰到既不是值类型也不是引用类型的类型参数的 `T?` 报 NYX2143。
+- **名字**（ADR-0053 决策 3）：只有别的元数的同名类型时（`Pool` 只有 `Pool<T>`），类型位置和 `BindName` 都报 NYX2141，在类型自己里面建议 `Pool<T>`。`T.Name`（C# 11 的静态抽象成员）报 NYX2001。
+- **函数体里 T 的值**：
+  - 成员按 `BaseType` 和 `Interfaces` 找（`LookupMembers` 对类型参数也加上接口）。
+  - 可能是 null 的 T（`MayBeNull`）的值用成员前要检查（ADR-0031）：`BindMemberAccess` 报 NYX2057，除非是检查过的局部变量或参数、`?.` 前面的值或 `new T()`（`IsCheckedNotNull`）。检查不改变类型，所以流状态里记下“这个变量对应它自己的类型”表示检查过（`Narrow`：别的变量和声明的类型一样时是删掉）。汇合、循环、赋值照旧处理这一项。
+  - `==` / `!=`（ADR-0053 决策 1）：一边是类型参数（或它的 `T?`）、另一边能隐式转换过去时，绑成 `BoundTypeParameterEquality`（`ResolveTypeParameterEquality`），比较的类型是那一边的类型，另一边可能是 null 时取 `T?`。放在引用类型的 `==` 之前，所以 `T: class` 也是 .NET 的相等。
+  - `new T()`（ADR-0053 决策 2）：有 `new()` 约束、不带实参时绑成 `BoundTypeParameterCreation`，否则 NYX2041。`Constraints.CanCreateWithoutArguments` 对类型实参按“Nyxel 能写 `new X()`”查：类型参数要有 `new()`，Nyxel 的 struct 要有不带参数的公开 `init`（自动有的也算），enum 和 `T?` 不行。
+  - 转换：T 转成它的基类、接口、`object` 和约束到的类型参数；知道是引用类型时是引用转换，否则是装箱（同 Roslyn 的分类）。
+  - 能不能改（ADR-0052 决策 5）：不知道是引用类型的 T 按 struct 查（`MayBeStruct`）。`var self` 的接口函数在任何类型实参下都查（`MethodSymbol.ChangesSelf` 看定义，代进了类型实参的成员也认），.NET 接口的函数在不用返回值时查（`CheckUnusedCall`）。
+- **重写和实现泛型函数**（ADR-0053 决策 4）：`SameParameterTypes` 按位置把对方的类型参数换成自己的再比；`SignatureProblem` 先查 `TypeParameterProblem`（个数、名字、约束的词和类型，约束的类型同样换过再比），再比参数和返回类型。消息里的写法由 `TypeParameterListText` 写出类型参数和约束。
+- **程序入口**：泛型类型里的、自己有类型参数的 `Main` 报 NYX2145。
+- **降级**见 lowering.md“Nyxel 自己声明的泛型”。
+- 测试：`GenericDeclarationTests`（声明、写出的类型、重写和实现、函数体）；新程序 Programs/GenericTypes.nyxel。
 
 ## 已知限制
 
@@ -390,6 +414,12 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
   - 扩展函数当值（`let f: func() -> bool = list.Any`，C# 对引用类型的接收者可以）报 NYX2001。
   - C# 14 extension 块：实例函数按 C# 实现它的扩展方法处理，块的类型参数和函数自己的一起推断（C# 14 先由接收者推块的），只在少见的情况下不同；写出类型实参时要连块的一起写（`list.Map<int, string>(f)`，C# 只写函数自己的），只写函数自己的报 NYX2113。泛型块里的泛型静态函数报 NYX2001。块里的运算符、索引器不读。
   - 扩展属性的复合赋值、`??=` 报 NYX2001。
+- Nyxel 自己声明的泛型：
+  - 实现或重写 .NET 成员时签名里没约束的 `T?`（ADR-0031 决策 1 的例外）还没做，报 NYX2143：泛型类型实现不了 `IComparer<T>` 这样的接口。
+  - 类型参数的静态成员（C# 11 的静态抽象成员，`T.Zero`）报 NYX2001，随接口的静态成员一起做（ADR-0052 决策 4）。
+  - 接口的实现在泛型基类里时（`class B : A<int>`，`A<T>` 里的函数实现了 `B` 的接口），按 .NET 基类的函数只查可见性和参数类型，不查照抄的写法和默认值。
+  - 检查过的 T 的值赋给别的变量后，那个变量不算检查过，要再查一次。
+  - Nyxel 的泛型扩展（`extension<T> List<T>`）是下一步，现在报 NYX2001。
 - 泛型推断：lambda 传给类型就是类型参数的参数（`M<T>(x: T)`，不是函数类型）时，C# 10 起用 lambda 自己的类型推断，这里推不出（NYX2111）。固定时的隐式转换还不含 C# 定义的隐式转换（随它们一起做）。元组字面量的推断随元组做。
 - `unmanaged` 约束对 .NET 的泛型 struct（`KeyValuePair<int, int>`）只看类型实参是不是 unmanaged，不看它的字段。
 - `async` lambda、`async func(...)` 类型、带 `ref` / `out` 参数的函数类型、lambda 参数上的 `ref` 和默认值报 NYX2001。enum 的函数、struct 的 `var self` 函数当值也报 NYX2001。

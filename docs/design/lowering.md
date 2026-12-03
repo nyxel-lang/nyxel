@@ -118,6 +118,14 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
   - `init super(...)` 是构造函数头后面单独一行的 `: base(...)`，映射到 Nyxel 的那一句：断点停在基类部分构造之前。实参按源码顺序写，同调用。没写时不写，C# 自己调用基类不带实参的构造函数，Binder 已经确认它在。
   - `super.Name` 是 `base.Name`。
 - **泛型函数**（ADR-0012、ADR-0037，`Lowerer.TypeArguments`）：调用和函数名当值都写出类型实参，推断出来的也写，`global::System.Array.IndexOf<float>(weights, 0.5f)`、`global::System.Linq.Enumerable.ToList<int>`。C# 不再自己推断：字面量跟着有类型的实参推出的类型（`IndexOf<float>`）C# 推不出来，写出来就和 Binder 一致。写了类型实参，C# 只在同样个数类型参数的重载里选，选中的仍是 Binder 选的那个。
+- **Nyxel 自己声明的泛型**（ADR-0012、ADR-0031、ADR-0053）：
+  - 类型和函数名后面写 `<T, U>`，约束写成 C# 的 `where` 子句，跟在同一行的末尾：`internal class Pool<T> where T : class`、`private static T Max<T>(T a, T b) where T : global::System.IComparable<T>`。约束的顺序 Nyxel 已经和 C# 一样（ADR-0012），照写：`class` / `struct` / `unmanaged` / `notnull` / 基类，接口和类型参数，`new()`。
+  - `override` 的泛型函数不写约束（C# 的 CS0460：从被重写的函数继承）；实现接口的照写（C# 的 CS0425 要求一样）。重写照抄的约束（ADR-0053 决策 4）因此只在 Nyxel 那边看得见。
+  - `T: class` 的 `T?` 写成 `T`（生成的 C# 关着可空标注），`T: struct` 的写成 `T?`（`Nullable<T>`）。`return null` 在 `T: class` 时写成 `(T)null`。
+  - 静态成员经写全的类型：`global::Pool<T>.created`（ADR-0053 决策 3）。
+  - `new T()` 照写（C# 编成 `Activator.CreateInstance<T>()`）。
+  - T 的值的 `==`（ADR-0053 决策 1）写成 `global::System.Collections.Generic.EqualityComparer<T>.Default.Equals(a, b)`，`!=` 前面加 `!`；一边可能是 null 时比较的类型是 `T?`。
+  - 收窄过的 T 的值（`x is Enemy` 之后）经 `object` 转换：`((global::Enemy)(object)x)`，C# 不让类型参数直接转成类（CS0030）。
 
 ## 后端
 

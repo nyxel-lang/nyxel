@@ -861,6 +861,21 @@ public static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor ProtectedThroughOther =
         Error("NYX2140", "'{0}' is protected: '{1}' can use it on 'self', 'super' or a value of '{1}' (or of a type derived from it), not on a value of '{2}'.");
 
+    public static readonly DiagnosticDescriptor GenericTypeArity =
+        Error("NYX2141", "'{0}' takes {1}; write '{2}'.");
+
+    public static readonly DiagnosticDescriptor TypeParameterNameTaken =
+        Error("NYX2142", "'{0}' is already {1}; give it another name.");
+
+    public static readonly DiagnosticDescriptor NullableTypeParameter =
+        Error("NYX2143", "'{0}?' doesn't say what null is: '{0}' could be a struct such as 'int', and then '{0}?' is another type. Add 'class' or a base class to the constraints of '{0}' for a reference that may be null, or 'struct' for a Nullable<{0}> (ADR-0031).");
+
+    public static readonly DiagnosticDescriptor ConstraintNotAllowed =
+        Error("NYX2144", "'{0}' can't be a constraint of '{1}': {2}.");
+
+    public static readonly DiagnosticDescriptor GenericEntryPoint =
+        Error("NYX2145", "'Main' can't start the program in a generic type or with type parameters of its own; put it in a type that isn't generic.");
+
     private static DiagnosticDescriptor Error(string id, string messageFormat) =>
         new(id, DiagnosticSeverity.Error, messageFormat);
 }

@@ -38,7 +38,8 @@ internal sealed partial class MethodBinder
 
     /// <summary>
     /// The state with <paramref name="operand"/> narrowed to <paramref name="type"/>, if it is a local or parameter
-    /// that can be narrowed: not a <c>var</c> a lambda uses (ADR-0042).
+    /// that can be narrowed: not a <c>var</c> a lambda uses (ADR-0042). A value of a type parameter that may be null
+    /// (ADR-0031) stays of its type once checked; the state holds it, with that type, as checked.
     /// </summary>
     private FlowState Narrow(FlowState state, BoundExpression operand, TypeSymbol type)
     {
@@ -46,8 +47,18 @@ internal sealed partial class MethodBinder
         {
             return state;
         }
-        return ReferenceEquals(type, declared) ? state.Remove(variable) : state.SetItem(variable, type);
+        return ReferenceEquals(type, declared) && declared is not TypeParameterSymbol { MayBeNull: true } ? state.Remove(variable) : state.SetItem(variable, type);
     }
+
+    /// <summary>
+    /// A value of a type parameter that may be null (ADR-0031) known not to be here: a local or parameter checked
+    /// with <c>!= null</c> (or the like), the value before <c>?.</c>, a <c>new T()</c>.
+    /// </summary>
+    private bool IsCheckedNotNull(BoundExpression value) => value switch
+    {
+        BoundConditionalReceiver or BoundTypeParameterCreation => true,
+        _ => Narrowable(value) is var (variable, _) && _flow.ContainsKey(variable),
+    };
 
     /// <summary>
     /// Where two paths meet: only what holds on both. Null stands for a path that never gets here (it returned or
@@ -488,6 +499,13 @@ internal sealed partial class MethodBinder
         var check = Narrowable(operand) is not null
             ? $"check it first ('if {text} != null {{ ... }}' or 'if {text} == null {{ return }}')"
             : $"store it in a local and check it ('let value = {text} ?? return')";
+        if (operand.Type is TypeParameterSymbol { MayBeNull: true } typeParameter)
+        {
+            // T may be Enemy? (ADR-0031): nothing in its constraints rules null out.
+            Report(DiagnosticDescriptors.MaybeNull, location, text,
+                $"'{typeParameter.Name}' could be a type with '?', as nothing in its constraints rules null out; {check}, or add a constraint to '{typeParameter.Name}' ('notnull', 'class', a base class or an interface)");
+            return;
+        }
         Report(DiagnosticDescriptors.MaybeNull, location, text, suggestConditional ? $"{check}, or use '?.'" : $"{check}, or give a default with '??'");
     }
 

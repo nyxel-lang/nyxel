@@ -48,6 +48,11 @@ internal static class Conversions
         {
             return ConversionKind.Boxing;
         }
+        // A T that isn't known to be a class or a struct: boxed if it is a struct, as in C#.
+        if (from is TypeParameterSymbol && IsBaseOrInterface(from, to))
+        {
+            return ConversionKind.Boxing;
+        }
         return null;
     }
 
@@ -181,6 +186,11 @@ internal static class Conversions
         if (to.SpecialType == SpecialType.System_Object)
         {
             return true;
+        }
+        if (to is TypeParameterSymbol target)
+        {
+            // T: U converts a T to a U.
+            return from is TypeParameterSymbol source && source.ConstraintTypeParameters().Contains(target);
         }
         if (to.TypeKind == TypeKind.Interface)
         {

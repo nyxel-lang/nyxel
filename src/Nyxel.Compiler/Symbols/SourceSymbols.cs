@@ -75,7 +75,13 @@ internal sealed class SourceNamedTypeSymbol : NamedTypeSymbol
 
     public override NamespaceSymbol ContainingNamespace => _containingNamespace;
 
-    public override ImmutableArray<TypeParameterSymbol> TypeParameters => [];
+    /// <summary><c>class Pool&lt;T: class&gt;</c>: declared in the first pass, their constraints in the third.</summary>
+    public override ImmutableArray<TypeParameterSymbol> TypeParameters => DeclaredTypeParameters;
+
+    internal ImmutableArray<TypeParameterSymbol> DeclaredTypeParameters { get; set; } = [];
+
+    /// <summary>The <c>&lt;T: ...&gt;</c> after the name, if any.</summary>
+    public TypeParameterListSyntax? TypeParameterList => (Syntax as TypeDeclarationSyntax)?.TypeParameterList;
 
     public override NamedTypeSymbol? BaseType => DeclaredBaseType;
 
@@ -198,6 +204,11 @@ internal sealed class SourceMethodSymbol : MethodSymbol
 
     internal ImmutableArray<ParameterSymbol> DeclaredParameters { get; set; } = [];
 
+    /// <summary><c>func Pick&lt;T: IComparable&lt;T&gt;&gt;(...)</c>: declared with the signature (pass 4).</summary>
+    public override ImmutableArray<TypeParameterSymbol> TypeParameters => DeclaredTypeParameters;
+
+    internal ImmutableArray<TypeParameterSymbol> DeclaredTypeParameters { get; set; } = [];
+
     /// <summary>Where diagnostics about the whole function point: its name, <c>init</c>, <c>get</c> or <c>set</c>.</summary>
     public SyntaxNode NameLocation => Syntax switch
     {
@@ -223,6 +234,64 @@ internal sealed class SourceMethodSymbol : MethodSymbol
         : modifiers.Any(m => m.Kind == SyntaxKind.ProtectedKeyword) ? Accessibility.Protected
         : modifiers.Any(m => m.Kind == SyntaxKind.PublicKeyword) ? Accessibility.Public
         : null;
+}
+
+/// <summary>What a type parameter's constraints say besides types: <c>class</c>, <c>struct</c>, <c>unmanaged</c>, <c>notnull</c>, <c>new()</c>.</summary>
+[Flags]
+internal enum SpecialConstraints
+{
+    None = 0,
+    Class = 1,
+    Struct = 2,
+    Unmanaged = 4,
+    NotNull = 8,
+    New = 16,
+}
+
+/// <summary>
+/// A type parameter of a Nyxel type or function (ADR-0012, ADR-0031): <c>T</c> in <c>class Pool&lt;T: class&gt;</c>.
+/// Declared with its owner; its constraints are bound afterwards (pass 3 for a type's, pass 4 for a function's).
+/// </summary>
+internal sealed class SourceTypeParameterSymbol(Symbol owner, TypeParameterSyntax syntax, int ordinal, SymbolTable table) : TypeParameterSymbol
+{
+    public TypeParameterSyntax Syntax => syntax;
+
+    /// <summary>The <see cref="SourceNamedTypeSymbol"/> or <see cref="SourceMethodSymbol"/> it belongs to.</summary>
+    public Symbol Owner => owner;
+
+    public override Symbol ContainingSymbol => owner;
+
+    public override string Name => syntax.Identifier.Text;
+
+    public override int Ordinal => ordinal;
+
+    internal override SymbolTable Table => table;
+
+    internal SpecialConstraints DeclaredSpecialConstraints { get; set; }
+
+    internal ImmutableArray<TypeSymbol> DeclaredConstraintTypes { get; set; } = [];
+
+    public override bool HasValueTypeConstraint => (DeclaredSpecialConstraints & (SpecialConstraints.Struct | SpecialConstraints.Unmanaged)) != 0;
+
+    public override bool HasUnmanagedTypeConstraint => (DeclaredSpecialConstraints & SpecialConstraints.Unmanaged) != 0;
+
+    public override bool HasReferenceTypeConstraint => (DeclaredSpecialConstraints & SpecialConstraints.Class) != 0;
+
+    public override bool HasConstructorConstraint => (DeclaredSpecialConstraints & SpecialConstraints.New) != 0;
+
+    public override bool HasNotNullConstraint => (DeclaredSpecialConstraints & SpecialConstraints.NotNull) != 0;
+
+    public override ImmutableArray<TypeSymbol> ConstraintTypes => DeclaredConstraintTypes;
+
+    /// <summary>
+    /// A class, struct, base class or interface constraint rules a <c>T?</c> out (ADR-0031), and so does <c>notnull</c>;
+    /// <c>new()</c> doesn't, and a type parameter it is constrained to only when that one rules it out.
+    /// </summary>
+    public override bool AllowsNullableArgument =>
+        (DeclaredSpecialConstraints & (SpecialConstraints.Class | SpecialConstraints.Struct | SpecialConstraints.Unmanaged | SpecialConstraints.NotNull)) == 0
+        && DeclaredConstraintTypes.All(c => c is TypeParameterSymbol { AllowsNullableArgument: true });
+
+    public override bool MayBeNull => AllowsNullableArgument;
 }
 
 /// <summary>A parameter of a function or <c>init</c>, or the new value of a <c>set(value)</c>.</summary>

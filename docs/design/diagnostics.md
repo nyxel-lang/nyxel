@@ -230,7 +230,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2038` | 单独一行的表达式不是调用或 `new`，值没有用上 | `a + b` 单独一行 |
 | `NYX2039` | `for ... in` 后面的值不能遍历 | `for c in 3` |
 | `NYX2040` | `for` 的区间不是整数 | `for x in 0.5..<2` |
-| `NYX2041` | 不能创建这个类型的值：静态类、抽象类、接口 | `new Console()` |
+| `NYX2041` | 不能创建这个类型的值：静态类、抽象类、接口；类型参数没有 `new()` 约束，或者 `new T(...)` 带了实参（ADR-0053 决策 2） | `new Console()`、`T: struct` 时 `new T()` |
 | `NYX2042` | `as` 不能做这种转换（ADR-0014） | `"3" as int` |
 | `NYX2043` | 可能失败的向下转换写了 `as`（ADR-0014） | `other as Projectile` 写成 `if other is Projectile` |
 | `NYX2044` | 成员是私有或受保护的 |  |
@@ -246,7 +246,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2054` | 整数字面量相除放在按浮点算的字面量表达式里（ADR-0038）：整数除法会截断 | `let x: float = 1 / 2` 写成 `1.0 / 2` |
 | `NYX2055` | `==` / `!=` 的一边直接写 enum case（ADR-0040、ADR-0045），.NET 的枚举和 enum 里的别名也算 | `state == SlimeState.Idle`、`SlimeState.Idle == state` 写成 `state is SlimeState.Idle` |
 | `NYX2056` | Nyxel 声明的 enum 里两个 case 同一个值（ADR-0040），报在后一个上 | `case Old = 1` 和 `case New = 1`：后一个写成 `static let Old: E = E.New` |
-| `NYX2057` | 没检查就用了 `T?` 的值（ADR-0009、ADR-0041）：成员（`int?` 的 `.Value`、`.HasValue` 也算）、下标、`for ... in`、`==` / `!=` 以外的运算符 | 局部变量 `if x != null { ... }`；字段、调用结果 `let x = self.target ?? return`；或者 `?.`、`??` |
+| `NYX2057` | 没检查就用了 `T?` 的值（ADR-0009、ADR-0041），或者可能是 null 的类型参数的值（约束里没有排除 null 的，ADR-0031）：成员（`int?` 的 `.Value`、`.HasValue` 也算）、下标、`for ... in`、`==` / `!=` 以外的运算符 | 局部变量 `if x != null { ... }`；字段、调用结果 `let x = self.target ?? return`；或者 `?.`、`??` |
 | `NYX2058` | `T?` 的值用在要 `T` 的地方（ADR-0009） | `let t: string = Console.ReadLine()` 写成 `... ?? return` 或 `... ?? ""` |
 | `NYX2059` | `null` 给了不能为 null 的类型（ADR-0009） | `let t: string = null` 写成 `string?` |
 | `NYX2060` | 局部变量的类型推不出来：初始值是 `null` | `let t = null` 写成 `let t: Enemy? = null` |
@@ -270,7 +270,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2078` | class 的函数写了 `var self`（ADR-0008：只有 struct 的函数能写） | `func F(var self)` 写成 `func F(self)` |
 | `NYX2079` | struct 直接或经别的 struct 包含自己（`S?` 也算） | `struct Node { var next: Node? = null }`：把它改成 class |
 | `NYX2080` | 在 struct 的副本上改（ADR-0032、ADR-0044）：属性、普通索引器、函数返回的 struct 上给字段或属性赋值、调用 `var self` 函数 | `self.healths[0].Damage(5)`：先 `var h = self.healths[0]`，改完写回 |
-| `NYX2081` | 改只读的 struct（ADR-0008、ADR-0032、ADR-0044）：`let` 局部变量和字段、参数、`for` 的变量、`self` 函数和 `get` 里的 `self`；也包括在这些值上调用没标 `readonly`、又不用返回值的 C# 方法 | `let h = new Health()` 后 `h.Damage(5)`：写成 `var h` |
+| `NYX2081` | 改只读的 struct（ADR-0008、ADR-0032、ADR-0044）：`let` 局部变量和字段、参数、`for` 的变量、`self` 函数和 `get` 里的 `self`；也包括在这些值上调用没标 `readonly`、又不用返回值的 C# 方法。可能是 struct 的类型参数的值也算（ADR-0052 决策 5）：调用接口里 `var self` 的函数，不用返回值地调用 .NET 接口的函数 | `let h = new Health()` 后 `h.Damage(5)`：写成 `var h` |
 | `NYX2082` | 要编译期常量的地方不是常量（ADR-0038）：enum case 的值、参数的默认值、`is` 后面 enum 里的 `static let`（ADR-0045）。引用了初始值不是常量表达式的 `static let` 时说明是哪一个 | `case A = Config.Seed`（`static let Seed: int = Environment.TickCount`）；`func F(n: int = Math.Max(1, 2))` |
 | `NYX2083` | enum case 的值经过别的 case 又用到自己 | `case A = E.B as int` 和 `case B = E.A as int` |
 | `NYX2084` | 不是 flags enum 的 Nyxel enum 用了 `&`、`\|`、`^`、`~`（ADR-0024：结果不是任何一个 case）。.NET 的枚举照 C# 都能用 | 声明成 `flags enum` |
@@ -301,7 +301,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2109` | 函数名当值用（ADR-0017）时，没有一个重载的参数和返回类型合得上函数类型 | `let f: func(int) -> int = Math.Max` |
 | `NYX2110` | 调用 `func(...)` 类型的值时写了带名字的实参（ADR-0049：它的参数没有名字，按位置传）；C# 声明的委托不报 | `subtract(arg1 = 5, arg2 = 3)` |
 | `NYX2111` | 泛型函数的类型实参从实参推不出来（同 C# 的 CS0411）；消息给出写类型实参的写法。lambda 的体用已经推出的参数类型绑定有错时，报的是那个错 | `Array.Empty()` |
-| `NYX2112` | 类型实参不满足约束（`class`、`struct`、`unmanaged`、`new()`、基类和接口，同 C# 的 CS0452、CS0453、CS0310、CS0311 等）；或者是 `T?`，而约束排除了 null（ADR-0031，C# 只警告 CS8631） | `Enum.Parse<string>("a")` |
+| `NYX2112` | 类型实参不满足约束（`class`、`struct`、`unmanaged`、`new()`、基类和接口，同 C# 的 CS0452、CS0453、CS0310、CS0311 等），调用的泛型函数和写出的泛型类型（`Pool<int>`）都查；或者是 `T?`、可能是 null 的类型参数，而约束排除了 null（ADR-0031，C# 只警告 CS8631、CS8714）。`new()` 只接受 Nyxel 能写 `new X()` 的类型（ADR-0053 决策 2）：写了带参数 `init` 的 Nyxel struct、enum、`T?`、只有 `struct` 约束的类型参数都不行 | `Enum.Parse<string>("a")`、`Make<Hp>()`（`Hp` 只有 `init(v: int)`） |
 | `NYX2113` | 名字后面写的类型实参个数，没有一个同名的泛型函数对得上（同 C# 的 CS0305），或者写在了不是函数的成员上 | `Array.Empty<int, int>()` |
 | `NYX2114` | 看得见的同名扩展都不是给点前面这个值的类型的（ADR-0051，同 C# 的 CS1929）：接收者只原样、当基类或接口、装箱传进去，不转成别的数值类型，也不包装成 `T?`；要 `as` 才转得过去时，消息给出写法 | `let n: long = 5` 后 `n.Twice()`（`Twice(this int)`）：写 `(n as int).Twice()` |
 | `NYX2115` | 类型没有这个成员，没导入的命名空间里有接得住这个值的同名扩展（ADR-0051）；消息给出该加的 `import` | 没写 `import System.Linq` 就用 `list.Where(...)` |
@@ -312,13 +312,13 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2120` | 冒号后面同一个接口写了两次（同 C# 的 CS0528） | `class C : IDisposable, IDisposable` |
 | `NYX2121` | 写了 `override`，基类型里却没有这个名字（有几个重载时：没有这些参数类型）的函数或属性（同 C# 的 CS0115） | 基类没有 `F` 时 `public override func F(self)` |
 | `NYX2122` | 要重写的成员不能重写：不是 `virtual` / `abstract` / `override`、是 `sealed` 或 `static` 的，或者不是同一种成员（同 C# 的 CS0506、CS0239、CS0505） | 重写基类的普通函数 |
-| `NYX2123` | 重写写得和被重写的不一样（ADR-0052 决策 1、2）：参数名、参数类型（`?` 也算）、默认值（有没有、值是多少）、返回类型（只能去掉最外层引用类型的 `?`）、属性的类型和访问器；消息给出基类那一行的写法 | 基类 `F(self, amount: int)`，重写写 `F(self, damage: int)` |
+| `NYX2123` | 重写写得和被重写的不一样（ADR-0052 决策 1、2，ADR-0053 决策 4）：类型参数的个数、名字和约束，参数名、参数类型（`?` 也算）、默认值（有没有、值是多少）、返回类型（只能去掉最外层引用类型的 `?`）、属性的类型和访问器；消息给出基类那一行的写法 | 基类 `F(self, amount: int)`，重写写 `F(self, damage: int)` |
 | `NYX2124` | 重写的可见性和基类不一样（ADR-0015，同 C# 的 CS0507）；消息给出应写的修饰 | 基类 `protected virtual`，重写写 `public override` |
 | `NYX2125` | 和基类型看得见（`public`、`protected`）的成员同名、又不是重写（ADR-0052 决策 3）：Nyxel 不隐藏也不跨层重载；实现接口的函数除外 | 基类有 `Destroy()` 时声明 `Destroy(self, delay: float)` |
 | `NYX2126` | 和基类型能重写的同名函数或属性同名、却没写 `override`（ADR-0052 决策 3；C# 只警告 CS0114，结果是隐藏）；消息给出 `override` 的写法 | `public func ToString(self) -> string` |
 | `NYX2127` | 不是 `abstract` 的类没有重写基类型的全部 abstract 成员（同 C# 的 CS0534）；消息列出缺的，写法照抄 | 继承 `abstract func F(self)` 却没写 `override func F` |
 | `NYX2128` | 没实现冒号后面的接口（和它继承的接口）的全部函数和属性（同 C# 的 CS0535）；消息列出缺的 | `class C : IDisposable` 没有 `Dispose` |
-| `NYX2129` | 实现接口的成员写得和接口的不一样（ADR-0052）：不是 `public`、是 `static`、参数名和类型、默认值、返回类型、属性的类型和访问器，或者接口写的是 `self`、struct 却用 `var self` 实现 | 接口 `F(self, x: int)`，实现写 `F(self, y: int)` |
+| `NYX2129` | 实现接口的成员写得和接口的不一样（ADR-0052、ADR-0053）：不是 `public`、是 `static`、类型参数、参数名和类型、默认值、返回类型、属性的类型和访问器，或者接口写的是 `self`、struct 却用 `var self` 实现 | 接口 `F(self, x: int)`，实现写 `F(self, y: int)` |
 | `NYX2130` | 函数没有函数体，又不是 `abstract`、不在接口里（同 C# 的 CS0501） | class 里的 `public func F(self)` |
 | `NYX2131` | `abstract` 的函数或属性写了函数体或初始值（同 C# 的 CS0500） | `public abstract func F(self) { }` |
 | `NYX2132` | 不是 `abstract` 的类里有 `abstract` 成员（同 C# 的 CS0513）；消息给出 `abstract class` 的写法 | `class C` 里的 `public abstract func F(self)` |
@@ -330,6 +330,11 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2138` | `super` 不能用在这里：只能写在 `.` 前面，在类或 struct 有 `self` 的函数和 `init` 里；`init super(...)` 只给 class | `let s = super`、struct 里的 `init super()` |
 | `NYX2139` | `super.` 后面是 abstract 的成员（同 C# 的 CS0205） | 重写 `abstract func F` 时写 `super.F()` |
 | `NYX2140` | 经别的值用基类的 `protected` 实例成员（同 C# 的 CS1540）：只能经 `self`、`super`，或者本类型（和它的子类）的值 | 在 `B : A` 里写 `a.x`，`a` 是 `A` |
+| `NYX2141` | 类型名后面的类型实参个数不对（同 C# 的 CS0305、CS0308）：泛型类型没写类型实参，在它自己里面也要写全（ADR-0053 决策 3），或者给不是泛型的类型写了；消息给出写法 | `Pool<T>` 里的 `Pool.created`、`let p: List` |
+| `NYX2142` | 类型参数的名字已经用了（ADR-0053 决策 3、ADR-0035，同 C# 的 CS0692、CS0694，CS0693 在 C# 只是警告）：同一个列表里重复、和外层类型的类型参数同名、和所属的类型或函数同名；函数的参数和它的类型参数同名 | `class Box<T>` 里的 `func Put<T>(self, item: T)` |
+| `NYX2143` | 写了 `T?`，T 的约束却看不出它是 class 还是 struct（ADR-0031 决策 1）：没约束、只有 `notnull` 或只有接口约束；消息说明加 `class` / 基类或 `struct` | `static func Find<T>(...) -> T?` |
+| `NYX2144` | 约束写得不对（同 C# 的 CS0401、CS0405、CS0406、CS0449、CS0450、CS0451、CS0454、CS0455、CS0456、CS0701、CS0702、CS0703）：`class`、`struct`、`unmanaged`、`notnull`、基类只能有一个而且写在最前，`new()` 写在最后、不和 struct 一起；同一个写两次；约束成环；不能当约束的类型（struct、sealed 的类、`object`）；约束写了 `?`；公开声明的约束用了只在本程序集可见的类型 | `<T: IDisposable and class>`、`<T: int>`、`<T: U, U: T>` |
+| `NYX2145` | 程序入口 `Main` 在泛型类型里或者自己有类型参数（同 C# 的 CS0402） | `class P<T> { static func Main() { } }` |
 
 ## 不在语法阶段报的
 

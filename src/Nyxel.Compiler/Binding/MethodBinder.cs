@@ -24,7 +24,8 @@ internal sealed partial class MethodBinder
     public MethodBinder(BinderContext context, ImportScope scope, SourceNamedTypeSymbol containingType, SourceMethodSymbol? method)
     {
         _context = context;
-        _scope = scope;
+        // The type parameters of the type and of the function are names here too.
+        _scope = scope.ForMember(containingType, method);
         _containingType = containingType;
         _method = method;
         _function = new FunctionFrame(method, method?.ReturnType, null);

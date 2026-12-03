@@ -32,6 +32,49 @@ internal sealed class BinderContext(SymbolTable table, DiagnosticBag diagnostics
 
     public NamedTypeSymbol String => table.GetSpecialType(SpecialType.System_String);
 
+    // Constraints of written types ---------------------------------------------------------------------------
+    //
+    // Pool<Slime> must satisfy the constraints of Pool's type parameter. Types written before every constraint is
+    // bound (base lists and constraints, pass 3) are checked once they all are; later ones at once.
+
+    private List<(NamedTypeSymbol Type, SyntaxTree Tree, SyntaxNode Location)>? _pendingConstraintChecks = [];
+
+    /// <summary>Checks the type arguments of a generic type written in the source, now or once every constraint is known.</summary>
+    public void CheckConstraints(NamedTypeSymbol constructed, SyntaxTree tree, SyntaxNode location)
+    {
+        if (_pendingConstraintChecks is { } pending)
+        {
+            pending.Add((constructed, tree, location));
+            return;
+        }
+        var definition = constructed.OriginalDefinition;
+        var (parameters, arguments) = (definition.AllTypeParameters, constructed.AllTypeArguments);
+        var map = (constructed as ConstructedNamedTypeSymbol)?.TypeMap;
+        if (Binding.Constraints.Problem(parameters, arguments, t => map?.Substitute(t) ?? t) is var (parameter, argument, reason))
+        {
+            Report(DiagnosticDescriptors.ConstraintNotSatisfied, tree, location, SymbolDisplay.FormatType(argument), parameter.Name, SymbolDisplay.FormatType(definition), reason);
+        }
+        else if (Binding.Constraints.NullableArgumentProblem(parameters, arguments) is var (nullParameter, nullArgument))
+        {
+            Report(DiagnosticDescriptors.ConstraintNotSatisfied, tree, location, SymbolDisplay.FormatType(nullArgument), nullParameter.Name, SymbolDisplay.FormatType(definition),
+                Binding.Constraints.NullableArgumentReason(nullParameter, nullArgument));
+        }
+    }
+
+    /// <summary>Holds the checks back until <see cref="ConstraintsDeclared"/>: while a function's type parameters get their constraints.</summary>
+    public void DeferConstraintChecks() => _pendingConstraintChecks ??= [];
+
+    /// <summary>Every type parameter's constraints are bound (after pass 3): the checks that waited for them run.</summary>
+    public void ConstraintsDeclared()
+    {
+        var pending = _pendingConstraintChecks ?? [];
+        _pendingConstraintChecks = null;
+        foreach (var (type, tree, location) in pending)
+        {
+            CheckConstraints(type, tree, location);
+        }
+    }
+
     public void Report(DiagnosticDescriptor descriptor, SyntaxTree tree, SyntaxNode node, params object[] args)
     {
         if (_trial is not null)

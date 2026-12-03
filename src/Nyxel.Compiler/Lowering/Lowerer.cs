@@ -81,7 +81,7 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
             TypeKind.Interface => ("interface", ""),
             _ => ("class", type.IsAbstract ? "abstract " : type.IsSealed ? "sealed " : ""),
         };
-        _writer.WriteHidden($"{access} {modifiers}{keyword} {Escape(type.Name)}{BaseList(type, [])}");
+        _writer.WriteHidden($"{access} {modifiers}{keyword} {Escape(type.Name)}{TypeParameterList(type.TypeParameters)}{BaseList(type, [])}{ConstraintClauses(type.TypeParameters)}");
         _writer.WriteHidden("{");
         _writer.Indent();
         LowerMembers(type);
@@ -469,9 +469,11 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
         // A struct's self function can't change the value: C#'s readonly method (ADR-0008).
         var readOnly = method.IsReadOnly ? "readonly " : "";
         var modifiers = MemberModifiers(type, method.Accessibility, method.IsStatic, method.IsAbstract, method.IsVirtual, method.IsOverride, method.IsSealed);
+        // An override takes its constraints from the function it overrides; C# doesn't let it write them (CS0460).
+        var constraints = method.IsOverride ? "" : ConstraintClauses(method.TypeParameters);
         var header = method.MethodKind == MethodKind.Constructor
             ? $"{Modifiers(method.Accessibility, isStatic: false)}{Escape(type.Name)}({parameters})"
-            : $"{modifiers}{readOnly}{TypeName(method.ReturnType)} {Escape(method.Name)}({parameters})";
+            : $"{modifiers}{readOnly}{TypeName(method.ReturnType)} {Escape(method.Name)}{TypeParameterList(method.TypeParameters)}({parameters}){constraints}";
         if (method.IsAbstract)
         {
             _writer.WriteMapped(_source, ((FunctionDeclarationSyntax)method.Syntax!).Identifier.Span, header + ";");
@@ -486,6 +488,53 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
             _writer.Unindent();
         }
         LowerBody(method);
+    }
+
+    /// <summary><c>&lt;T, U&gt;</c> after the name of a generic type or function.</summary>
+    private static string TypeParameterList(IEnumerable<TypeParameterSymbol> typeParameters)
+    {
+        var names = typeParameters.Select(p => Escape(p.Name)).ToList();
+        return names.Count == 0 ? "" : $"<{string.Join(", ", names)}>";
+    }
+
+    /// <summary>
+    /// <c> where T : class, global::IPoolable, new()</c>: each type parameter's constraints in C#'s order, which Nyxel
+    /// keeps (ADR-0012): <c>class</c>, <c>struct</c>, <c>unmanaged</c>, <c>notnull</c> or a base class, then
+    /// interfaces and type parameters, <c>new()</c> last.
+    /// </summary>
+    private static string ConstraintClauses(IEnumerable<TypeParameterSymbol> typeParameters)
+    {
+        var clauses = new StringBuilder();
+        foreach (var parameter in typeParameters)
+        {
+            var constraints = new List<string>();
+            if (parameter.HasUnmanagedTypeConstraint)
+            {
+                constraints.Add("unmanaged");
+            }
+            else if (parameter.HasValueTypeConstraint)
+            {
+                constraints.Add("struct");
+            }
+            else if (parameter.HasReferenceTypeConstraint)
+            {
+                constraints.Add("class");
+            }
+            else if (parameter.HasNotNullConstraint)
+            {
+                constraints.Add("notnull");
+            }
+            constraints.AddRange(parameter.ConstraintTypes.Select(TypeName));
+            if (parameter.HasConstructorConstraint)
+            {
+                constraints.Add("new()");
+            }
+            if (constraints.Count > 0)
+            {
+                clauses.Append($" where {Escape(parameter.Name)} : {string.Join(", ", constraints)}");
+            }
+        }
+        return clauses.ToString();
     }
 
     /// <summary>
@@ -856,6 +905,12 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 return ($"{Receiver(call.Receiver, call.Method.ContainingType)}.{Escape(call.Method.Name)}{TypeArguments(call.Method)}({Arguments(call.Arguments)})", PrimaryPrecedence);
             case BoundObjectCreation creation:
                 return ($"new {TypeName(creation.Type)}({Arguments(creation.Arguments)})", PrimaryPrecedence);
+            case BoundTypeParameterCreation creation:
+                return ($"new {TypeName(creation.Type)}()", PrimaryPrecedence);
+            case BoundTypeParameterEquality equality:
+                // .NET's equality for any T (ADR-0053), as a Dictionary compares keys.
+                var equals = $"global::System.Collections.Generic.EqualityComparer<{TypeName(equality.ComparedType)}>.Default.Equals({Expression(equality.Left)}, {Expression(equality.Right)})";
+                return equality.IsNegated ? ($"!{equals}", UnaryPrecedence) : (equals, PrimaryPrecedence);
             case BoundEnumCase { Case: var @case } enumCase:
                 // A class enum's case without data is its one shared object; a struct enum's value is made from the
                 // case's own struct (ADR-0046). Named data goes by the constructor's camelCase names.
@@ -967,7 +1022,10 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
     private static (string Text, int Precedence) Narrowed(string name, TypeSymbol declared, TypeSymbol type) =>
         ReferenceEquals(declared, type) || (declared.IsReferenceType && ReferenceEquals(declared.NonNullable, type.NonNullable))
             ? (name, PrimaryPrecedence)
-            : ($"(({TypeName(type)}){name})", PrimaryPrecedence);
+            // C# casts a T to a class only through object (CS0030): 'x is Enemy' on a T.
+            : declared.NonNullable is TypeParameterSymbol && !ReferenceEquals(declared.NonNullable, type.NonNullable)
+                ? ($"(({TypeName(type)})(object){name})", PrimaryPrecedence)
+                : ($"(({TypeName(type)}){name})", PrimaryPrecedence);
 
     /// <summary>
     /// <c>&lt;int&gt;</c> for a generic method: the type arguments the binder inferred are written out, so that C# calls

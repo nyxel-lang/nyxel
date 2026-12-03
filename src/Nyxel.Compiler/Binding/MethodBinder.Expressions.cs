@@ -443,8 +443,13 @@ internal sealed partial class MethodBinder
         }
         if (LookupMembers(_containingType, name).FirstOrDefault() is { } member)
         {
-            var receiver = IsStatic(member) ? _containingType.Name : "self";
+            var receiver = IsStatic(member) ? SymbolDisplay.FormatType(_containingType) : "self";
             Report(DiagnosticDescriptors.MemberNeedsReceiver, syntax, name, _containingType.Name, receiver);
+            return Bad(syntax);
+        }
+        // Pool where only Pool<T> exists: inside it, its static members are Pool<T>'s (ADR-0053).
+        if (_scope.ReportTypeArgumentCount(name, 0, syntax))
+        {
             return Bad(syntax);
         }
         Report(DiagnosticDescriptors.UndefinedName, syntax, name);
@@ -482,6 +487,9 @@ internal sealed partial class MethodBinder
                 return Bad(syntax);
             case { HasErrors: true }:
                 return Bad(syntax, receiver);
+            case BoundTypeExpression { Type: TypeParameterSymbol typeParameter }:
+                // C# 11's static abstract members of interfaces (T.Zero): not yet (ADR-0052 decision 4).
+                return NotSupported(syntax, $"A static member of a type parameter ('{typeParameter.Name}.{name}')");
             case BoundTypeExpression typeReceiver:
                 return BindMember(syntax, typeReceiver, name, typeArguments, onType: true, invoked);
             case { Type.IsVoid: true }:
@@ -501,6 +509,15 @@ internal sealed partial class MethodBinder
                     && BindExtensionMember(syntax, receiver, name, typeArguments, onType: false, invoked) is { } extension)
                 {
                     return extension;
+                }
+                ReportMaybeNull(receiver, syntax.Expression, suggestConditional: true);
+                return Bad(syntax, receiver);
+            case { Type: TypeParameterSymbol { MayBeNull: true } } when !IsCheckedNotNull(receiver):
+                // A value of a T that may be null is checked before its members are used, as a T? is (ADR-0031); an
+                // extension can still take it.
+                if (LookupMembers(receiver.Type, name).IsEmpty && BindExtensionMember(syntax, receiver, name, typeArguments, onType: false, invoked) is { } maybeNullExtension)
+                {
+                    return maybeNullExtension;
                 }
                 ReportMaybeNull(receiver, syntax.Expression, suggestConditional: true);
                 return Bad(syntax, receiver);
@@ -616,6 +633,11 @@ internal sealed partial class MethodBinder
         {
             types.AddRange(type.AllInterfaces());
             types.Add(_context.GetSpecialType(SpecialType.System_Object));
+        }
+        else if (type.TypeKind == TypeKind.TypeParameter)
+        {
+            // A value of T has the members of its base class (object at least) and of its interfaces (C#).
+            types.AddRange(type.AllInterfaces());
         }
         foreach (var current in types)
         {
@@ -896,6 +918,10 @@ internal sealed partial class MethodBinder
         {
             return enumEquality;
         }
+        if (operatorKind is BinaryOperatorKind.Equal or BinaryOperatorKind.NotEqual && ResolveTypeParameterEquality(syntax, operatorKind, left, right) is { } typeParameterEquality)
+        {
+            return typeParameterEquality;
+        }
         switch (operatorKind)
         {
             case BinaryOperatorKind.Add when l == SpecialType.System_String || r == SpecialType.System_String:
@@ -976,6 +1002,28 @@ internal sealed partial class MethodBinder
             Report(DiagnosticDescriptors.OperatorNotDefined, operatorToken, operatorToken.Text, SymbolDisplay.FormatType(left.Type), SymbolDisplay.FormatType(right.Type));
             return Bad(syntax, left, right);
         }
+    }
+
+    /// <summary>
+    /// <c>a == b</c> where a side is a value of a type parameter (ADR-0053): .NET's equality, what a <c>Dictionary</c>
+    /// uses, for every type parameter. Both sides go to the side's type that the other converts to, or to its
+    /// <c>T?</c> when the other may be null. Null when neither side is a type parameter's or they don't meet.
+    /// </summary>
+    private BoundExpression? ResolveTypeParameterEquality(SyntaxNode syntax, BinaryOperatorKind operatorKind, BoundExpression left, BoundExpression right)
+    {
+        if (left.Type.NonNullable is not TypeParameterSymbol && right.Type.NonNullable is not TypeParameterSymbol)
+        {
+            return null;
+        }
+        var candidates = new[] { left.Type, right.Type, _context.Table.GetNullableType(left.Type), _context.Table.GetNullableType(right.Type) };
+        foreach (var compared in candidates.Where(c => c.NonNullable is TypeParameterSymbol))
+        {
+            if (Conversions.ClassifyImplicit(left.Type, compared) is not null && Conversions.ClassifyImplicit(right.Type, compared) is not null)
+            {
+                return new BoundTypeParameterEquality(syntax, Convert(left, compared), Convert(right, compared), compared, operatorKind == BinaryOperatorKind.NotEqual, _context.Bool);
+            }
+        }
+        return null;
     }
 
     /// <summary>C#'s binary numeric promotion: the type both operands become; null when there is none.</summary>

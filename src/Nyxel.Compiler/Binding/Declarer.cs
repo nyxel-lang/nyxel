@@ -44,9 +44,15 @@ internal sealed partial class Declarer(BinderContext context)
         }
         foreach (var type in _types)
         {
+            DeclareConstraints(type.TypeParameters, scopes[type.SyntaxTree].ForMember(type, null), type.SyntaxTree, type.Accessibility == Accessibility.Public);
+        }
+        foreach (var type in _types)
+        {
             DeclareBaseType(type);
         }
         BreakInheritanceCycles();
+        // The types written so far are checked against the constraints now that every type has its own.
+        context.ConstraintsDeclared();
         foreach (var type in _types)
         {
             DeclareMembers(type, scopes[type.SyntaxTree]);
@@ -92,10 +98,6 @@ internal sealed partial class Declarer(BinderContext context)
             switch (member)
             {
                 case TypeDeclarationSyntax { Kind: SyntaxKind.ClassDeclaration or SyntaxKind.StructDeclaration or SyntaxKind.InterfaceDeclaration } declaration:
-                    if (declaration.TypeParameterList is { } typeParameters)
-                    {
-                        context.Report(DiagnosticDescriptors.NotSupportedYet, tree, typeParameters, "A generic type");
-                    }
                     DeclareType(tree, ns, declaration, declaration.Identifier);
                     break;
                 case EnumDeclarationSyntax enumeration when enumeration.IsStruct || enumeration.IsClass || enumeration.Cases.All(c => c.ParameterList is null):
@@ -117,12 +119,14 @@ internal sealed partial class Declarer(BinderContext context)
         {
             return;
         }
+        // Pool and Pool<T> would be two types to .NET, but one name in Nyxel's messages and to its readers.
         if (ns.GetTypes(identifier.Text).Any(t => t is SourceNamedTypeSymbol))
         {
             context.Report(DiagnosticDescriptors.DuplicateTypeName, tree, identifier, identifier.Text, ns.IsGlobal ? "(global)" : ns.FullName);
             return;
         }
         var type = new SourceNamedTypeSymbol(declaration, tree, ns);
+        type.DeclaredTypeParameters = DeclareTypeParameters(type, type.TypeParameterList, tree, []);
         ns.AddType(type);
         _types.Add(type);
         CheckTypeModifiers(type);
@@ -144,9 +148,10 @@ internal sealed partial class Declarer(BinderContext context)
         DeclareBaseList(type);
     }
 
-    private void DeclareMembers(SourceNamedTypeSymbol type, ImportScope scope)
+    private void DeclareMembers(SourceNamedTypeSymbol type, ImportScope fileScope)
     {
         var tree = type.SyntaxTree;
+        var scope = fileScope.ForMember(type, null);
         var names = new HashSet<string>();
         var overrideNames = new HashSet<string>();
         var hasInit = false;
@@ -299,17 +304,22 @@ internal sealed partial class Declarer(BinderContext context)
         {
             context.Report(DiagnosticDescriptors.VarSelfInClass, tree, varKeyword);
         }
-        if (syntax.TypeParameterList is { } typeParameters)
-        {
-            context.Report(DiagnosticDescriptors.NotSupportedYet, tree, typeParameters, "A generic function");
-        }
         if (syntax.Modifiers.FirstOrDefault(m => m.Kind == SyntaxKind.AsyncKeyword) is { } asyncKeyword)
         {
             context.Report(DiagnosticDescriptors.NotSupportedYet, tree, asyncKeyword, "'async'");
         }
         CheckBody(type, method);
-        method.DeclaredParameters = DeclareParameters(method, parameters.Skip(self is null ? 0 : 1), scope);
-        method.DeclaredReturnType = syntax.ReturnType is { } returnType ? scope.BindType(returnType.Type) : context.Void;
+        method.DeclaredTypeParameters = DeclareTypeParameters(method, syntax.TypeParameterList, tree, type.TypeParameters);
+        var methodScope = scope.WithTypeParameters(method.TypeParameters);
+        if (!method.TypeParameters.IsEmpty)
+        {
+            // A constraint may name another type parameter of the function, whose constraints come with it.
+            context.DeferConstraintChecks();
+            DeclareConstraints(method.TypeParameters, methodScope, tree, isPublic: type.Accessibility == Accessibility.Public && method.Accessibility is Accessibility.Public or Accessibility.Protected);
+            context.ConstraintsDeclared();
+        }
+        method.DeclaredParameters = DeclareParameters(method, parameters.Skip(self is null ? 0 : 1), methodScope);
+        method.DeclaredReturnType = syntax.ReturnType is { } returnType ? methodScope.BindType(returnType.Type) : context.Void;
         return method;
     }
 
@@ -443,10 +453,11 @@ internal sealed partial class Declarer(BinderContext context)
             }
         }
 
+        // A generic struct with any type arguments holds what its definition holds (S<int> in S<T> is S again).
         static bool Contains(TypeSymbol memberType, SourceNamedTypeSymbol target, HashSet<SourceNamedTypeSymbol> visited)
         {
             var stored = memberType is NullableTypeSymbol { UnderlyingType.IsValueType: true } nullable ? nullable.UnderlyingType : memberType;
-            if (stored is not SourceNamedTypeSymbol { TypeKind: TypeKind.Struct } structType)
+            if (stored is not NamedTypeSymbol { OriginalDefinition: SourceNamedTypeSymbol { TypeKind: TypeKind.Struct } structType })
             {
                 return false;
             }
@@ -499,6 +510,11 @@ internal sealed partial class Declarer(BinderContext context)
                 var first = parameters.OfType<ParameterSyntax>().First(p => p.Identifier.Text == parameter.Identifier.Text);
                 context.Report(DiagnosticDescriptors.NameAlreadyDeclared, tree, parameter.Identifier, parameter.Identifier.Text,
                     tree.Text.GetLinePosition(first.Identifier.Position).Line + 1);
+            }
+            else if (method.TypeParameters.Any(t => t.Name == parameter.Identifier.Text))
+            {
+                // A function's documentation names both with '- Parameter', so they can't share a name (ADR-0035).
+                context.Report(DiagnosticDescriptors.TypeParameterNameTaken, tree, parameter.Identifier, parameter.Identifier.Text, $"a type parameter of '{method.Name}'");
             }
             var type = parameter.Type is { } typeSyntax ? scope.BindType(typeSyntax) : ErrorTypeSymbol.Instance;
             result.Add(new SourceParameterSymbol(method, parameter, type, result.Count));
@@ -573,6 +589,11 @@ internal sealed partial class Declarer(BinderContext context)
         foreach (var main in _types.Where(t => !t.IsDeclaredEnum).SelectMany(t => t.GetMembers("Main")).OfType<SourceMethodSymbol>().Where(m => m.IsStatic))
         {
             var tree = main.ContainingType.SyntaxTree;
+            if (main.IsGeneric || main.ContainingType.Arity > 0)
+            {
+                context.Report(DiagnosticDescriptors.GenericEntryPoint, tree, main.NameLocation);
+                continue;
+            }
             if (main.IsAsync)
             {
                 context.Report(DiagnosticDescriptors.AsyncEntryPoint, tree, main.NameLocation);

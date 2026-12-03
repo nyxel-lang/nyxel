@@ -112,6 +112,12 @@ public abstract class MethodSymbol : Symbol
 
     /// <summary>For a member of a constructed type (<c>List&lt;int&gt;.Add</c>), the member of the definition.</summary>
     public virtual MethodSymbol OriginalDefinition => this;
+
+    /// <summary>
+    /// A Nyxel <c>var self</c> function (ADR-0008, ADR-0052), which may change the struct it is called on; also as a
+    /// member of a constructed type (<c>ICooldown&lt;int&gt;.Tick</c>).
+    /// </summary>
+    public bool ChangesSelf => OriginalDefinition is SourceMethodSymbol { HasVarSelf: true };
 }
 
 public abstract class FieldSymbol : Symbol
@@ -200,6 +206,9 @@ public abstract class ParameterSymbol : Symbol
     public virtual bool HasDefaultValue => false;
 
     public virtual object? DefaultValue => null;
+
+    /// <summary>For a parameter of a member of a constructed type or a constructed generic method, the parameter of the definition.</summary>
+    public virtual ParameterSymbol OriginalDefinition => this;
 }
 
 /// <summary>A <c>let</c> or <c>var</c> inside a function, or a loop variable.</summary>
@@ -275,6 +284,8 @@ internal sealed class SubstitutedMethodSymbol(MethodSymbol original, NamedTypeSy
     public override Accessibility Accessibility => original.Accessibility;
 
     public override bool IsStatic => original.IsStatic;
+
+    public override bool IsAsync => original.IsAsync;
 
     public override TypeSymbol ReturnType => map.Substitute(original.ReturnType);
 
@@ -466,6 +477,8 @@ internal sealed class SubstitutedParameterSymbol(ParameterSymbol original, Symbo
     public override bool HasDefaultValue => original.HasDefaultValue;
 
     public override object? DefaultValue => original.DefaultValue;
+
+    public override ParameterSymbol OriginalDefinition => original.OriginalDefinition;
 }
 
 /// <summary>

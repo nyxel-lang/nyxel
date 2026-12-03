@@ -34,7 +34,7 @@ internal sealed partial class MethodBinder
     /// of its own when it declares none. One the struct declares runs code, which a default value can't.
     /// </summary>
     private static bool IsZeroStruct(BoundExpression value) =>
-        value is BoundObjectCreation { Arguments.Length: 0, Type.IsValueType: true } creation and not { Type: SourceNamedTypeSymbol }
+        value is BoundObjectCreation { Arguments.Length: 0, Type.IsValueType: true } creation && !Constraints.IsNyxelType(creation.Type)
         && creation.Constructor is null or MetadataMethodSymbol { RoslynSymbol.IsImplicitlyDeclared: true };
 
     /// <summary>A unary operation, folded when its operand is a constant.</summary>

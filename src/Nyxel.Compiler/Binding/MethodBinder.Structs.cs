@@ -67,11 +67,12 @@ internal sealed partial class MethodBinder
 
     /// <summary>
     /// Reports when <paramref name="action"/> (setting a field or property, calling a <c>var self</c> function)
-    /// would change a struct that can't change here. Values of classes always can: the change is in the object.
+    /// would change a struct that can't change here. Values of classes always can: the change is in the object. A
+    /// value of a type parameter that isn't known to be a class may be a struct (ADR-0052 decision 5).
     /// </summary>
     private bool CheckCanChange(BoundExpression receiver, string action)
     {
-        if (receiver.HasErrors || !receiver.Type.IsValueType || receiver.Type.IsNullable || WhyCantChange(receiver) is not { } why)
+        if (receiver.HasErrors || !MayBeStruct(receiver.Type) || receiver.Type.IsNullable || WhyCantChange(receiver) is not { } why)
         {
             return true;
         }
@@ -87,22 +88,36 @@ internal sealed partial class MethodBinder
         return false;
     }
 
-    /// <summary>A Nyxel <c>var self</c> function changes the struct it is called on (ADR-0008).</summary>
+    /// <summary>A struct, or a type parameter that could be one: not known to be a reference type.</summary>
+    private static bool MayBeStruct(TypeSymbol type) => type.IsValueType || type is TypeParameterSymbol { IsReferenceType: false };
+
+    /// <summary>
+    /// A Nyxel <c>var self</c> function changes the struct it is called on (ADR-0008), also through an interface on a
+    /// value of a type parameter (ADR-0052 decision 5).
+    /// </summary>
     private bool CheckVarSelfCall(BoundCall call) =>
-        call is not { Method: SourceMethodSymbol { HasVarSelf: true } method, Receiver: { } receiver }
-        || CheckCanChange(receiver, $"Calling '{method.Name}', a 'var self' function,");
+        call is not { Method.ChangesSelf: true, Receiver: { } receiver }
+        || CheckCanChange(receiver, $"Calling '{call.Method.Name}', a 'var self' function,");
 
     /// <summary>
     /// A C# struct method that isn't <c>readonly</c>, called for no value: that can only be for changing the struct,
     /// so it must be called where the struct can change (ADR-0032 decision 3). With its value used, it is called on a
-    /// copy as in C#.
+    /// copy as in C#. A .NET interface's function on a value of a type parameter that may be a struct is the same
+    /// (ADR-0052 decision 5): the interface doesn't say whether it changes the value.
     /// </summary>
     private void CheckUnusedCall(BoundCall call)
     {
-        if (call is { Method: not SourceMethodSymbol and { IsStatic: false, IsReadOnly: false } method, Receiver: { } receiver }
-            && method.ContainingType.TypeKind == TypeKind.Struct)
+        if (call is not { Method: { IsStatic: false, IsReadOnly: false } method, Receiver: { } receiver } || method.OriginalDefinition is SourceMethodSymbol)
+        {
+            return;
+        }
+        if (method.ContainingType.TypeKind == TypeKind.Struct)
         {
             CheckCanChange(receiver, $"Calling '{method.Name}' without using its value (C# doesn't mark it 'readonly', so it may change the struct)");
+        }
+        else if (method.ContainingType.TypeKind == TypeKind.Interface && receiver.Type is TypeParameterSymbol typeParameter && MayBeStruct(typeParameter))
+        {
+            CheckCanChange(receiver, $"Calling '{method.Name}' without using its value ('{typeParameter.Name}' may be a struct, and the .NET interface doesn't say whether it changes it)");
         }
     }
 }

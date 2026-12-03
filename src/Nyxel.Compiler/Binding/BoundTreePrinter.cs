@@ -50,6 +50,7 @@ internal static class BoundTreePrinter
             BoundEnumCase enumCase => SymbolDisplay.Format(enumCase.Case),
             BoundUnary unary => unary.OperatorKind.ToString(),
             BoundBinary binary => binary.OperatorKind.ToString(),
+            BoundTypeParameterEquality equality => $"{(equality.IsNegated ? "!=" : "==")} {SymbolDisplay.FormatType(equality.ComparedType)}",
             BoundCompoundAssignment compound => compound.OperatorKind.ToString(),
             BoundConversion conversion => conversion.IsExplicit ? $"{conversion.ConversionKind} (as)" : conversion.ConversionKind.ToString(),
             BoundForRange range => $"{range.Variable.Name}: {SymbolDisplay.FormatType(range.Variable.Type)}{(range.IncludesEnd ? " ..." : " ..<")}",

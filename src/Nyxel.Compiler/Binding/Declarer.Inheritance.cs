@@ -70,7 +70,7 @@ internal sealed partial class Declarer
     private void DeclareBaseList(SourceNamedTypeSymbol type)
     {
         var tree = type.SyntaxTree;
-        var scope = context.Scopes[tree];
+        var scope = context.Scopes[tree].ForMember(type, null);
         var isClass = type.TypeKind == TypeKind.Class && !type.IsDataEnum;
         NamedTypeSymbol? baseClass = null;
         var interfaces = new List<NamedTypeSymbol>();
@@ -524,18 +524,34 @@ internal sealed partial class Declarer
         _ => "private",
     };
 
-    /// <summary>The same parameter types as .NET sees them (<c>string</c> and <c>string?</c> are one) and the same <c>ref</c> kinds.</summary>
-    private static bool SameParameterTypes(MethodSymbol a, MethodSymbol b) =>
-        a.Parameters.Length == b.Parameters.Length && a.TypeParameters.Length == b.TypeParameters.Length
-        && a.Parameters.Zip(b.Parameters).All(p => p.First.RefKind == p.Second.RefKind && Conversions.IsSameRuntimeType(p.First.Type, p.Second.Type));
+    /// <summary>
+    /// The same parameter types as .NET sees them (<c>string</c> and <c>string?</c> are one) and the same <c>ref</c>
+    /// kinds; for generic functions, the same number of type parameters, compared by position (<c>Pick&lt;T&gt;(x: T)</c>
+    /// and <c>Pick&lt;U&gt;(x: U)</c> are one).
+    /// </summary>
+    private static bool SameParameterTypes(MethodSymbol a, MethodSymbol b)
+    {
+        if (a.Parameters.Length != b.Parameters.Length || a.TypeParameters.Length != b.TypeParameters.Length)
+        {
+            return false;
+        }
+        var map = TypeParametersOf(a, b);
+        return a.Parameters.Zip(b.Parameters).All(p => p.First.RefKind == p.Second.RefKind && Conversions.IsSameRuntimeType(p.First.Type, map(p.Second.Type)));
+    }
 
     /// <summary>
-    /// Where a function written to override or implement <paramref name="written"/> differs from it, and how (ADR-0052):
-    /// the parameter types exactly, <c>?</c> included; their names; the return type, which may drop the outermost
-    /// <c>?</c> of a reference type. Null when they agree.
+    /// Where a function written to override or implement <paramref name="written"/> differs from it, and how (ADR-0052,
+    /// ADR-0053): the type parameters with their names and constraints; the parameter types exactly, <c>?</c>
+    /// included; their names; the return type, which may drop the outermost <c>?</c> of a reference type. Null when
+    /// they agree.
     /// </summary>
     private static (SyntaxNode Location, string Reason)? SignatureProblem(SourceMethodSymbol method, MethodSymbol written)
     {
+        if (TypeParameterProblem(method, written) is { } typeParameters)
+        {
+            return typeParameters;
+        }
+        var map = TypeParametersOf(method, written);
         if (method.Parameters.Length != written.Parameters.Length)
         {
             return (method.NameLocation, $"it has {Count(written.Parameters.Length, "parameter")}");
@@ -543,7 +559,7 @@ internal sealed partial class Declarer
         for (var i = 0; i < method.Parameters.Length; i++)
         {
             var (mine, theirs) = ((SourceParameterSymbol)method.Parameters[i], written.Parameters[i]);
-            if (mine.RefKind != theirs.RefKind || !ReferenceEquals(mine.Type, theirs.Type))
+            if (mine.RefKind != theirs.RefKind || !ReferenceEquals(mine.Type, map(theirs.Type)))
             {
                 return (((ParameterSyntax)mine.Syntax).Type ?? (SyntaxNode)mine.Identifier, $"the type of '{theirs.Name}' is '{SymbolDisplay.FormatType(theirs.Type)}'");
             }
@@ -552,7 +568,7 @@ internal sealed partial class Declarer
                 return (mine.Identifier, $"the parameter is named '{theirs.Name}'");
             }
         }
-        if (!TypeFits(written.ReturnType, method.ReturnType, mayDropNullable: true))
+        if (!TypeFits(map(written.ReturnType), method.ReturnType, mayDropNullable: true))
         {
             var location = (method.Syntax as FunctionDeclarationSyntax)?.ReturnType?.Type ?? (SyntaxNode)method.NameLocation;
             return (location, written.ReturnsVoid ? "it returns nothing" : $"it returns '{SymbolDisplay.FormatType(written.ReturnType)}'");
@@ -772,7 +788,7 @@ internal sealed partial class Declarer
             var reason = source.Accessibility != Accessibility.Public ? "it must be 'public'"
                 : source.IsStatic ? "it has 'self'"
                 : problem is not null ? $"it is written '{Declaration(wanted, null)}' ({problem.Value.Reason})"
-                : source.HasVarSelf && wanted is SourceMethodSymbol { HasVarSelf: false }
+                : source.HasVarSelf && wanted.OriginalDefinition is SourceMethodSymbol && !wanted.ChangesSelf
                     ? $"it can't change the value: the interface writes 'self', not 'var self' (ADR-0052)"
                 : null;
             if (reason is not null)
@@ -903,6 +919,7 @@ internal sealed partial class Declarer
     /// </summary>
     private static object? DefaultOf(ParameterSymbol parameter, IReadOnlyDictionary<ParameterSymbol, BoundExpression> values)
     {
+        parameter = parameter.OriginalDefinition;
         if (parameter is not SourceParameterSymbol)
         {
             return parameter.HasDefaultValue ? parameter.DefaultValue : NoDefault;
@@ -948,10 +965,10 @@ internal sealed partial class Declarer
     /// </summary>
     internal static string Declaration(MethodSymbol method, string? modifier)
     {
-        var self = method is SourceMethodSymbol { HasVarSelf: true } ? "var self" : "self";
+        var self = method.ChangesSelf ? "var self" : "self";
         var parameters = method.Parameters.Select(p => $"{p.Name}: {RefText(p.RefKind)}{SymbolDisplay.FormatType(p.Type)}{DefaultValueText(p)}").Prepend(self);
         var returns = method.ReturnsVoid ? "" : $" -> {SymbolDisplay.FormatType(method.ReturnType)}";
-        return $"{Visibility(method.Accessibility)} {(modifier is null ? "" : modifier + " ")}func {method.Name}({string.Join(", ", parameters)}){returns}";
+        return $"{Visibility(method.Accessibility)} {(modifier is null ? "" : modifier + " ")}func {method.Name}{TypeParameterListText(method)}({string.Join(", ", parameters)}){returns}";
     }
 
     /// <summary>
@@ -984,6 +1001,7 @@ internal sealed partial class Declarer
     /// <summary><c> = false</c>: a Nyxel parameter's default as written, a .NET one's as a Nyxel literal.</summary>
     internal static string DefaultValueText(ParameterSymbol parameter)
     {
+        parameter = parameter.OriginalDefinition;
         if (parameter is SourceParameterSymbol { Syntax: ParameterSyntax { Default: { } written } })
         {
             return $" = {written.Value}";

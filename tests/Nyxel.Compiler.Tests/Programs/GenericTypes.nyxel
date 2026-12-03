@@ -1,0 +1,312 @@
+import System
+import System.Collections.Generic
+
+/// Something that gives values one after another.
+interface ISource<T> {
+    func Next(self) -> T
+    property Count: int { get }
+}
+
+/// A timer that counts down; a struct's implementation may change it (ADR-0052).
+interface ICooldown {
+    func Ready(self) -> bool
+    func Tick(var self, dt: float)
+}
+
+/// One value of any type.
+class Box<T> {
+    var item: T
+
+    init(item: T) {
+        self.item = item
+    }
+
+    public func Get(self) -> T = self.item
+
+    public func Set(self, value: T) {
+        self.item = value
+    }
+
+    /// A T may be null (ADR-0031): it is checked before its members are used.
+    public func Describe(self) -> string {
+        let it = self.item
+        if it == null {
+            return "nothing"
+        }
+        return it.ToString() ?? ""
+    }
+}
+
+/// Objects to reuse; each Pool<T> has its own count (ADR-0053).
+class Pool<T: class> {
+    public static var created: int = 0
+    let free: Stack<T> = new Stack<T>()
+
+    public func Take(self) -> T? {
+        Pool<T>.created += 1
+        if self.free.Count == 0 {
+            return null
+        }
+        return self.free.Pop()
+    }
+
+    public func Put(self, item: T) {
+        self.free.Push(item)
+    }
+}
+
+class Counter : ISource<int> {
+    var n: int = 0
+
+    public func Next(self) -> int {
+        self.n += 1
+        return self.n
+    }
+
+    public property Count: int {
+        get = self.n
+    }
+}
+
+class Repeat<T> : ISource<T> {
+    let value: T
+    var given: int = 0
+
+    init(value: T) {
+        self.value = value
+    }
+
+    public func Next(self) -> T {
+        self.given += 1
+        return self.value
+    }
+
+    public property Count: int {
+        get = self.given
+    }
+}
+
+abstract class Picker {
+    public abstract func Pick<T: IComparable<T>>(self, a: T, b: T) -> T
+}
+
+/// An override copies the type parameters with their constraints (ADR-0053).
+class MaxPicker : Picker {
+    public override func Pick<T: IComparable<T>>(self, a: T, b: T) -> T {
+        if a.CompareTo(b) >= 0 {
+            return a
+        }
+        return b
+    }
+}
+
+abstract class Store<T> {
+    protected let items: List<T> = new List<T>()
+    let name: string
+
+    init(name: string) {
+        self.name = name
+    }
+
+    public func Add(self, item: T) {
+        self.items.Add(item)
+    }
+
+    public abstract func Best(self) -> T
+
+    public virtual func Describe(self) -> string = $"{self.name}: {self.items.Count}"
+}
+
+class Scores : Store<int> {
+    init() {
+        init super("scores")
+    }
+
+    public override func Best(self) -> int {
+        var best = 0
+        for x in self.items {
+            best = Math.Max(best, x)
+        }
+        return best
+    }
+
+    public override func Describe(self) -> string = "best of " + super.Describe()
+}
+
+struct Cooldown : ICooldown {
+    var left: float = 1
+
+    public func Ready(self) -> bool = self.left <= 0
+
+    public func Tick(var self, dt: float) {
+        self.left -= dt
+    }
+}
+
+struct Pair<A, B> {
+    public let First: A
+    public let Second: B
+
+    init(first: A, second: B) {
+        self.First = first
+        self.Second = second
+    }
+
+    public func Swap(self) -> Pair<B, A> = new Pair<B, A>(self.Second, self.First)
+}
+
+class Node<T> {
+    public let Value: T
+    public var Next: Node<T>?
+
+    init(value: T) {
+        self.Value = value
+        self.Next = null
+    }
+}
+
+class LinkedStack<T> {
+    var head: Node<T>? = null
+
+    public func Push(self, value: T) {
+        let node = new Node<T>(value)
+        node.Next = self.head
+        self.head = node
+    }
+
+    public func Join(self, separator: string) -> string {
+        var text = ""
+        var node = self.head
+        while node != null {
+            if text != "" {
+                text += separator
+            }
+            text += $"{node.Value}"
+            node = node.Next
+        }
+        return text
+    }
+}
+
+class Enemy {
+    public func Name(self) -> string = "enemy"
+}
+
+class Program {
+    static func Max<T: IComparable<T>>(a: T, b: T) -> T {
+        if a.CompareTo(b) >= 0 {
+            return a
+        }
+        return b
+    }
+
+    /// == on T values is .NET's equality: two strings with the same text are equal (ADR-0053).
+    static func IndexOf<T>(items: List<T>, target: T) -> int {
+        for i in 0..<items.Count {
+            if items[i] == target {
+                return i
+            }
+        }
+        return -1
+    }
+
+    static func Take<T>(source: ISource<T>, n: int) -> List<T> {
+        let result = new List<T>()
+        for i in 0..<n {
+            result.Add(source.Next())
+        }
+        return result
+    }
+
+    static func Make<T: new()>() -> T = new T()
+
+    /// A T may be a struct, so each item is changed in a 'var' and put back (ADR-0052).
+    static func TickAll<T: ICooldown>(items: List<T>, dt: float) {
+        for i in 0..<items.Count {
+            var item = items[i]
+            item.Tick(dt)
+            items[i] = item
+        }
+    }
+
+    /// 'is' narrows a T as any value: to Enemy inside the 'if'.
+    static func Describe<T>(x: T) -> string {
+        if x is Enemy {
+            return x.Name()
+        }
+        return match x {
+            case is string -> "a string"
+            case _ -> "something else"
+        }
+    }
+
+    static func CountWhere<T>(items: List<T>, pred: func(T) -> bool) -> int {
+        var n = 0
+        for x in items {
+            if pred(x) {
+                n += 1
+            }
+        }
+        return n
+    }
+
+    static func Main() {
+        let box = new Box<int>(3)
+        box.Set(box.Get() + 4)
+        Console.WriteLine(box.Describe())
+        let maybe = new Box<string?>(null)
+        Console.WriteLine(maybe.Describe())
+
+        let pool = new Pool<Box<int>>()
+        pool.Put(box)
+        Console.WriteLine(pool.Take() != null)
+        Console.WriteLine(pool.Take() == null)
+        let other = new Pool<string>()
+        other.Take()
+        Console.WriteLine($"{Pool<Box<int>>.created} {Pool<string>.created}")
+
+        Console.WriteLine(Program.Max(3, 7))
+        Console.WriteLine(Program.Max("slime", "bat"))
+        let picker: Picker = new MaxPicker()
+        Console.WriteLine(picker.Pick(2.5, 1.5))
+
+        let words = new List<string>()
+        words.Add("a")
+        words.Add(new string("bc".ToCharArray()))
+        Console.WriteLine(Program.IndexOf(words, "bc"))
+
+        let source: ISource<int> = new Counter()
+        source.Next()
+        Console.WriteLine(source.Next() + source.Count)
+        Console.WriteLine(String.Join(",", Program.Take(new Repeat<string>("hi"), 3)))
+
+        let scores = new Scores()
+        scores.Add(3)
+        scores.Add(11)
+        scores.Add(7)
+        let store: Store<int> = scores
+        Console.WriteLine($"{store.Best()} ({store.Describe()})")
+
+        let timers = new List<Cooldown>()
+        timers.Add(new Cooldown())
+        Program.TickAll(timers, 0.5)
+        Console.WriteLine(timers[0].Ready())
+        Program.TickAll(timers, 0.5)
+        Console.WriteLine(timers[0].Ready())
+
+        let pair = new Pair<int, string>(1, "one").Swap()
+        Console.WriteLine($"{pair.First} {pair.Second}")
+
+        let stack = new LinkedStack<int>()
+        stack.Push(1)
+        stack.Push(2)
+        stack.Push(3)
+        Console.WriteLine(stack.Join(" "))
+
+        let list = Program.Make<List<int>>()
+        list.Add(5)
+        list.Add(8)
+        Console.WriteLine(Program.CountWhere(list, func(x) = x > 6))
+        Console.WriteLine($"{Program.Describe(new Enemy())}, {Program.Describe("a")}, {Program.Describe(3)}")
+    }
+}

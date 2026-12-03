@@ -345,6 +345,25 @@ internal sealed class BoundObjectCreation(SyntaxNode syntax, NamedTypeSymbol typ
     public ImmutableArray<BoundArgument> Arguments { get; } = arguments;
 }
 
+/// <summary><c>new T()</c> of a type parameter with the constraint <c>new()</c> (ADR-0012, ADR-0053).</summary>
+internal sealed class BoundTypeParameterCreation(SyntaxNode syntax, TypeParameterSymbol type) : BoundExpression(syntax, type);
+
+/// <summary>
+/// <c>a == b</c> of values of a type parameter (ADR-0053): .NET's equality, <c>EqualityComparer&lt;T&gt;.Default.Equals</c>,
+/// with both sides of <see cref="ComparedType"/> (<c>T</c>, or <c>T?</c> when one side may be null). <c>!=</c> is its negation.
+/// </summary>
+internal sealed class BoundTypeParameterEquality(SyntaxNode syntax, BoundExpression left, BoundExpression right, TypeSymbol comparedType, bool isNegated, TypeSymbol boolType)
+    : BoundExpression(syntax, boolType)
+{
+    public BoundExpression Left { get; } = left;
+
+    public BoundExpression Right { get; } = right;
+
+    public TypeSymbol ComparedType { get; } = comparedType;
+
+    public bool IsNegated { get; } = isNegated;
+}
+
 /// <summary>
 /// A value of a case of a <c>struct enum</c> or <c>class enum</c> (ADR-0024): <c>AiState.Idle</c> without data,
 /// <c>new Damage.Burn(12, 3)</c> with its data. The type is the enum.

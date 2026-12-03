@@ -36,6 +36,7 @@ internal static class BoundNodeExtensions
         BoundArrayCreation array => array.Lengths,
         BoundUnary unary => Of(unary.Operand),
         BoundBinary binary => Of(binary.Left, binary.Right),
+        BoundTypeParameterEquality equality => Of(equality.Left, equality.Right),
         BoundConversion conversion => Of(conversion.Operand),
         BoundInterpolatedString interpolated => interpolated.Parts.Select(p => p.Value),
         BoundNullCheck check => Of(check.Operand),

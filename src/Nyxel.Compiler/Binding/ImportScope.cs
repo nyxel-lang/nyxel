@@ -8,6 +8,8 @@ namespace Nyxel.Compiler.Binding;
 /// <summary>
 /// The names one file sees (ADR-0012, ADR-0033): the types of its own namespace and the namespaces around it, then
 /// those of its imports, and the namespace aliases written with <c>under</c>. Resolves the types written in the file.
+/// Inside a generic type or function the scope has its type parameters too (<see cref="WithTypeParameters"/>), which
+/// come before every other name.
 /// </summary>
 internal sealed class ImportScope
 {
@@ -15,13 +17,18 @@ internal sealed class ImportScope
     private readonly ImmutableArray<NamespaceSymbol> _imports;
     private readonly Dictionary<string, NamespaceSymbol> _aliases;
 
-    private ImportScope(BinderContext context, SyntaxTree tree, NamespaceSymbol ns, ImmutableArray<NamespaceSymbol> imports, Dictionary<string, NamespaceSymbol> aliases)
+    // Outermost first: a type's, then a function's.
+    private readonly ImmutableArray<TypeParameterSymbol> _typeParameters;
+
+    private ImportScope(BinderContext context, SyntaxTree tree, NamespaceSymbol ns, ImmutableArray<NamespaceSymbol> imports, Dictionary<string, NamespaceSymbol> aliases,
+        ImmutableArray<TypeParameterSymbol> typeParameters)
     {
         _context = context;
         Tree = tree;
         Namespace = ns;
         _imports = imports;
         _aliases = aliases;
+        _typeParameters = typeParameters;
     }
 
     public SyntaxTree Tree { get; }
@@ -54,7 +61,28 @@ internal sealed class ImportScope
                 imports.Add(imported);
             }
         }
-        return new ImportScope(context, tree, ns, imports.ToImmutable(), aliases);
+        return new ImportScope(context, tree, ns, imports.ToImmutable(), aliases, []);
+    }
+
+    /// <summary>The scope inside a generic type or function: its type parameters, after those already in scope.</summary>
+    public ImportScope WithTypeParameters(ImmutableArray<TypeParameterSymbol> typeParameters) =>
+        typeParameters.IsEmpty ? this : new(_context, Tree, Namespace, _imports, _aliases, _typeParameters.AddRange(typeParameters));
+
+    /// <summary>The scope of a member: the file's, with the type parameters of its type and of the function itself.</summary>
+    public ImportScope ForMember(NamedTypeSymbol type, MethodSymbol? method) =>
+        WithTypeParameters(type.TypeParameters).WithTypeParameters(method?.TypeParameters ?? []);
+
+    /// <summary>The type parameter of this name in scope, the innermost one first.</summary>
+    public TypeParameterSymbol? LookupTypeParameter(string name)
+    {
+        for (var i = _typeParameters.Length - 1; i >= 0; i--)
+        {
+            if (_typeParameters[i].Name == name)
+            {
+                return _typeParameters[i];
+            }
+        }
+        return null;
     }
 
     /// <summary><c>System.Collections.Generic</c> from the global namespace, or null.</summary>
@@ -73,6 +101,10 @@ internal sealed class ImportScope
     /// </summary>
     public Symbol? LookupTypeOrNamespace(string name, int arity, SyntaxNode location)
     {
+        if (arity == 0 && LookupTypeParameter(name) is { } typeParameter)
+        {
+            return typeParameter;
+        }
         for (var ns = Namespace; ns != null; ns = ns.ContainingNamespace)
         {
             var own = ns.GetTypes(name).Where(t => t.Arity == arity).ToList();
@@ -149,7 +181,13 @@ internal sealed class ImportScope
                     _ => ErrorTypeSymbol.Instance,
                 };
             case NullableTypeSyntax nullable:
-                return _context.Table.GetNullableType(BindType(nullable.ElementType));
+                var underlying = BindType(nullable.ElementType);
+                // T? must say whether it is a reference that may be null or a Nullable<T> (ADR-0031).
+                if (underlying is TypeParameterSymbol { IsValueType: false, IsReferenceType: false } typeParameter)
+                {
+                    return Error(DiagnosticDescriptors.NullableTypeParameter, syntax, typeParameter.Name);
+                }
+                return _context.Table.GetNullableType(underlying);
             case FunctionTypeSyntax { AsyncKeyword: { } asyncKeyword }:
                 return Error(DiagnosticDescriptors.NotSupportedYet, asyncKeyword, "An 'async' function type");
             case FunctionTypeSyntax function:
@@ -186,9 +224,13 @@ internal sealed class ImportScope
                 var found = LookupTypeOrNamespace(simple.Identifier.Text, typeArguments.Length, simple);
                 if (found is null)
                 {
+                    if (ReportTypeArgumentCount(simple.Identifier.Text, typeArguments.Length, simple))
+                    {
+                        return ErrorTypeSymbol.Instance;
+                    }
                     return Error(DiagnosticDescriptors.TypeNotFound, simple, simple.ToString());
                 }
-                return found is NamedTypeSymbol named ? Construct(named, typeArguments) : found;
+                return found is NamedTypeSymbol named ? Construct(named, typeArguments, simple) : found;
             case QualifiedNameSyntax qualified:
                 return BindQualified(BindNamespaceOrType(qualified.Left), qualified);
             default:
@@ -226,17 +268,74 @@ internal sealed class ImportScope
         {
             return Error(DiagnosticDescriptors.MemberNotFound, qualified.Right, name, SymbolDisplay.Format(left));
         }
-        return member is NamedTypeSymbol nested ? Construct(nested, rightArguments) : member;
+        return member is NamedTypeSymbol nested ? Construct(nested, rightArguments, qualified.Right) : member;
     }
 
     private ImmutableArray<TypeSymbol> TypeArguments(SimpleNameSyntax name) =>
         name is GenericNameSyntax generic ? [.. generic.TypeArgumentList.Arguments.Select(BindType)] : [];
 
-    private TypeSymbol Construct(NamedTypeSymbol type, ImmutableArray<TypeSymbol> arguments) =>
-        arguments.Length == 0 ? type
-        : arguments.Any(a => a.IsError) ? ErrorTypeSymbol.Instance
-        : type.SpecialType == Microsoft.CodeAnalysis.SpecialType.System_Nullable_T ? _context.Table.GetNullableType(arguments[0])
-        : type.Construct(arguments);
+    /// <summary>
+    /// The generic type with its type arguments, which must satisfy its constraints (C#'s CS0452 and the rest,
+    /// ADR-0031); they are checked once every type parameter's constraints are known (<see cref="BinderContext.CheckConstraints"/>).
+    /// </summary>
+    private TypeSymbol Construct(NamedTypeSymbol type, ImmutableArray<TypeSymbol> arguments, SyntaxNode location)
+    {
+        if (arguments.Length == 0)
+        {
+            return type;
+        }
+        if (arguments.Any(a => a.IsError))
+        {
+            return ErrorTypeSymbol.Instance;
+        }
+        if (type.SpecialType == Microsoft.CodeAnalysis.SpecialType.System_Nullable_T)
+        {
+            return _context.Table.GetNullableType(arguments[0]);
+        }
+        var constructed = type.Construct(arguments);
+        _context.CheckConstraints(constructed, Tree, location);
+        return constructed;
+    }
+
+    /// <summary>
+    /// <c>Pool</c> where only <c>Pool&lt;T&gt;</c> exists, or the other way round (C#'s CS0305): the type is there,
+    /// with another number of type arguments. Inside the generic type itself it is written with its own type
+    /// parameters (ADR-0053: <c>Pool&lt;T&gt;.created</c>).
+    /// </summary>
+    public bool ReportTypeArgumentCount(string name, int arity, SyntaxNode location)
+    {
+        if (TypesNamed(name).FirstOrDefault(t => t.Arity != arity) is not { } other)
+        {
+            return false;
+        }
+        var written = other.Arity == 0 ? other.Name
+            : _typeParameters.Any(p => ReferenceEquals(p.ContainingSymbol, other)) ? SymbolDisplay.FormatType(other)
+            : $"{other.Name}<{string.Join(", ", other.TypeParameters.Select(_ => "..."))}>";
+        var count = other.Arity switch
+        {
+            0 => "no type arguments",
+            1 => "1 type argument",
+            var n => $"{n} type arguments",
+        };
+        _context.Report(DiagnosticDescriptors.GenericTypeArity, Tree, location, name, count, written);
+        return true;
+    }
+
+    /// <summary>The types of a name visible here, with any number of type arguments.</summary>
+    private IEnumerable<NamedTypeSymbol> TypesNamed(string name)
+    {
+        for (var ns = Namespace; ns != null; ns = ns.ContainingNamespace)
+        {
+            foreach (var type in ns.GetTypes(name))
+            {
+                yield return type;
+            }
+        }
+        foreach (var type in _imports.SelectMany(ns => ns.GetTypes(name)))
+        {
+            yield return type;
+        }
+    }
 
     private static string QualifiedName(NamedTypeSymbol type) =>
         type.ContainingNamespace is { IsGlobal: false } ns ? $"{ns.FullName}.{SymbolDisplay.FormatType(type)}" : SymbolDisplay.FormatType(type);
