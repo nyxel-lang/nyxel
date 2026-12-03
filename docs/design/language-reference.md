@@ -1056,7 +1056,7 @@ let b = new Point.FromPolar(radius = 1, angle = 0.5)
 
 - 不带名字的 `init` 最多一个，其余必须有名字。构造函数不按参数类型重载。
 - 没有默认值的字段，每个 `init` 结束前都必须赋过值（确定初始化检查）。
-- `init` 默认公开（ADR-0040），和别的成员相反：构造函数十个里九个是公开的，自动生成的那个也公开。要藏起来写 `private init`（只给工厂函数用），只给子类用写 `protected init`。写 `public init` 是编译错误（ADR-0042）：和不写一样。`init` 里的 `self` 是正在构造的对象。
+- `init` 默认公开（ADR-0040），和别的成员相反：构造函数十个里九个是公开的，自动生成的那个也公开。要藏起来写 `private init`（只给工厂函数用），只给子类用写 `protected init`（子类经 `init super(...)` 用它；`new` 一个完整的值只有类型自己能写，同 C#）。写 `public init` 是编译错误（ADR-0042）：和不写一样。`init` 里的 `self` 是正在构造的对象。
 - C# 那边：不带名字的 `init` 是构造函数，命名 `init` 是同名静态方法（`Point.FromPolar(1, 0.5)`）。
 - 没写 `init` 的类自动有一个公开的无参 `init`（ADR-0013），前提是每个字段都有初始值，否则编译错误。声明了任何 `init` 就不再自动生成；声明了 `init` 的 struct 不能写 `new Health()`。
 
@@ -1087,7 +1087,8 @@ public class Fireball : Projectile {
 ```
 
 - 调用其他 init 写 `init` 开头的语句（ADR-0027）：基类的写 `init super(...)`、`init super.名字(...)`，本类的写 `init self(...)`、`init self.名字(...)`。和创建对象对称：`new Projectile.Homing(...)` 创建一个完整的对象，`init super.Homing(...)` 构造自己的基类部分。
-- 只能是 `init` 的第一句，参数里不能用 `self`。没写时自动调用基类的无参 `init`，基类没有就是编译错误。委托给本类 `init` 的不再调用基类的 `init`。
+- 只能是 `init` 的第一句，参数里不能用 `self`。没写时自动调用基类的无参 `init`，基类没有就是编译错误。委托给本类 `init` 的不再调用基类的 `init`，字段由被委托的 `init` 赋值（之后还能再改）。
+- 委托不能绕回自己：`init` 委托给 `init Small`、`init Small` 又委托回 `init`，谁也不构造这个值，是编译错误（同 C#）。
 - `super.init(...)`、`self.init(...)`（Swift 的写法）是编译错误，诊断给出 `init super(...)`。
 - 命名 init 不继承，同不带名字的 init：子类没声明 `Homing` 时，`new Fireball.Homing(...)` 是编译错误。
 - 重写的方法里调用基类方法写 `super.方法名(...)`。

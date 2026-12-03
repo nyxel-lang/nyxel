@@ -166,7 +166,7 @@ internal sealed partial class MethodBinder
         {
             return NotSupported(with.WithKeyword, "'with'");
         }
-        var (type, @case) = BindCreated(syntax.Type);
+        var (type, @case, namedInit) = BindCreated(syntax.Type);
         var arguments = BindArguments(syntax.ArgumentList);
         if (type.IsError || arguments.Any(a => a.HasErrors))
         {
@@ -233,15 +233,25 @@ internal sealed partial class MethodBinder
             Report(DiagnosticDescriptors.CannotCreate, syntax.Type, SymbolDisplay.FormatType(named), reason);
             return Bad(syntax);
         }
-        var constructors = named.GetMembers(MethodSymbol.ConstructorName).OfType<MethodSymbol>().Where(c => !c.IsStatic).ToImmutableArray();
+        var constructors = namedInit is not null
+            ? [namedInit]
+            : named.GetMembers(MethodSymbol.ConstructorName).OfType<MethodSymbol>().Where(c => !c.IsStatic).ToImmutableArray();
         // new S() of a C# struct is all zeros. A Nyxel struct that declares an init can only be made through it
         // (ADR-0013): zeros would skip it, as for arrays (ADR-0023).
         if (named.IsValueType && !Constraints.IsNyxelType(named) && arguments.Length == 0 && !constructors.Any(c => c.Parameters.Length == 0))
         {
             return new BoundObjectCreation(syntax, named, null, []);
         }
-        var resolved = Resolve(syntax, $"init {SymbolDisplay.FormatType(named)}", constructors.CastArray<Symbol>(), arguments);
-        if (resolved is not { Member: MethodSymbol constructor } result || !CheckAccessible(constructor, syntax.Type))
+        if (constructors.IsEmpty && NamedInitsOf(named).FirstOrDefault() is { } first)
+        {
+            // Only named inits: there is no 'new Point(...)' (ADR-0008).
+            Report(DiagnosticDescriptors.NoSuchInit, syntax.Type, SymbolDisplay.FormatType(named), "init without a name",
+                $"; its inits have names, as in 'new {SymbolDisplay.FormatType(named)}.{first.Name}(...)'");
+            return Bad(syntax);
+        }
+        var label = namedInit is null ? $"init {SymbolDisplay.FormatType(named)}" : $"init {SymbolDisplay.FormatType(named)}.{namedInit.Name}";
+        var resolved = Resolve(syntax, label, constructors.CastArray<Symbol>(), arguments);
+        if (resolved is not { Member: MethodSymbol constructor } result || !CheckCreatable(constructor, syntax.Type))
         {
             return Bad(syntax);
         }
@@ -249,27 +259,64 @@ internal sealed partial class MethodBinder
     }
 
     /// <summary>
-    /// What <c>new</c> creates: a type, or the case of a <c>struct enum</c> or <c>class enum</c> in
-    /// <c>new Damage.Burn(...)</c> (ADR-0024). A case without data, of any enum, is reported: it is a value already.
+    /// Whether <c>new</c> can use an init here. A private one is for its own type, and so is a protected one: derived
+    /// types build their base part with <c>init super(...)</c>, and C# doesn't let them create a whole value with a
+    /// protected constructor (CS0122).
     /// </summary>
-    private (TypeSymbol Type, SourceEnumCaseSymbol? Case) BindCreated(TypeSyntax syntax)
+    private bool CheckCreatable(MethodSymbol constructor, SyntaxNode location)
+    {
+        if (constructor.Accessibility != Accessibility.Protected || ReferenceEquals(constructor.ContainingType.OriginalDefinition, _containingType))
+        {
+            return CheckAccessible(constructor, location);
+        }
+        Report(DiagnosticDescriptors.Inaccessible, location, SymbolDisplay.Format(constructor), "protected");
+        return false;
+    }
+
+    /// <summary>The named inits of a type (ADR-0008), in the order they are declared.</summary>
+    private static IEnumerable<MethodSymbol> NamedInitsOf(NamedTypeSymbol type) =>
+        type.GetMembers().OfType<MethodSymbol>().Where(m => m.IsNamedInit);
+
+    /// <summary>
+    /// What <c>new</c> creates: a type, the case of a <c>struct enum</c> or <c>class enum</c> in
+    /// <c>new Damage.Burn(...)</c> (ADR-0024), or a type through its named init in <c>new Point.FromPolar(...)</c>
+    /// (ADR-0008). A case without data, of any enum, is reported: it is a value already.
+    /// </summary>
+    private (TypeSymbol Type, SourceEnumCaseSymbol? Case, MethodSymbol? NamedInit) BindCreated(TypeSyntax syntax)
     {
         if (syntax is not QualifiedNameSyntax { Right: IdentifierNameSyntax { Identifier.IsMissing: false } name } qualified)
         {
-            return (_scope.BindType(syntax), null);
+            return (_scope.BindType(syntax), null, null);
         }
         var left = _scope.BindNamespaceOrType(qualified.Left);
+        var text = name.Identifier.Text;
         if (left is NamedTypeSymbol enumType && (enumType.TypeKind == TypeKind.Enum || enumType is SourceNamedTypeSymbol { IsDataEnum: true })
-            && enumType.GetMembers(name.Identifier.Text).OfType<FieldSymbol>().FirstOrDefault(f => ReferenceEquals(f.Type, enumType)) is { } field)
+            && enumType.GetMembers(text).OfType<FieldSymbol>().FirstOrDefault(f => ReferenceEquals(f.Type, enumType)) is { } field)
         {
             if (field is SourceEnumCaseSymbol { HasData: true } dataCase)
             {
-                return (enumType, dataCase);
+                return (enumType, dataCase, null);
             }
-            Report(DiagnosticDescriptors.CaseWithoutDataIsValue, syntax, $"{qualified.Left}.{name.Identifier.Text}");
-            return (ErrorTypeSymbol.Instance, null);
+            Report(DiagnosticDescriptors.CaseWithoutDataIsValue, syntax, $"{qualified.Left}.{text}");
+            return (ErrorTypeSymbol.Instance, null, null);
         }
-        return (_scope.BindMember(left, qualified), null);
+        if (left is NamedTypeSymbol type && !type.GetMembers(text).Any(m => m is NamedTypeSymbol))
+        {
+            if (NamedInit(type, text, inherited: false) is { } namedInit)
+            {
+                return (type, null, namedInit);
+            }
+            // Not a nested type either: say what 'new Type.Name(...)' would have created.
+            var shown = SymbolDisplay.FormatType(type);
+            var hint = NamedInit(type, text, inherited: true) is { } baseInit
+                ? $"; named inits aren't inherited (ADR-0027): give '{shown}' an 'init {text}(...)' that starts with 'init super.{text}(...)' to create one with '{SymbolDisplay.FormatType(baseInit.ContainingType)}.{text}'"
+                : LookupMembers(type, text).Any(m => m is MethodSymbol { IsStatic: true })
+                    ? $"; '{shown}.{text}' is a function: call it without 'new'"
+                    : "";
+            Report(DiagnosticDescriptors.NoSuchInit, name, shown, $"init named '{text}'", hint);
+            return (ErrorTypeSymbol.Instance, null, null);
+        }
+        return (_scope.BindMember(left, qualified), null, null);
     }
 
     /// <summary><c>new Damage.Burn(12, 3)</c>, <c>new Damage.Burn(Amount = 12, Seconds = 3)</c>: the data as a call's arguments (ADR-0024).</summary>

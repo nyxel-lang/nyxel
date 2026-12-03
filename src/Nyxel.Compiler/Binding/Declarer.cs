@@ -168,6 +168,7 @@ internal sealed partial class Declarer(BinderContext context)
         var names = new HashSet<string>();
         var overrideNames = new HashSet<string>();
         var hasInit = false;
+        var hasUnnamedInit = false;
         var isEnum = type.IsDeclaredEnum;
         var isExtension = type.IsExtension;
         if (type.Syntax is EnumDeclarationSyntax enumeration)
@@ -248,17 +249,23 @@ internal sealed partial class Declarer(BinderContext context)
                     }
                     break;
                 case InitDeclarationSyntax init:
+                    // At most one init without a name; the named ones share the names of the other members, since
+                    // C# sees each as a static method by that name (ADR-0008). Either kind keeps the implicit init away.
                     if (init.Identifier is { } initName)
                     {
-                        context.Report(DiagnosticDescriptors.NotSupportedYet, tree, initName, "A named 'init'");
+                        hasInit = true;
+                        if (!initName.IsMissing && CheckName(initName))
+                        {
+                            type.AddMember(DeclareInit(type, init, scope));
+                        }
                         break;
                     }
-                    if (hasInit)
+                    if (hasUnnamedInit)
                     {
                         context.Report(DiagnosticDescriptors.DuplicateMemberName, tree, init.InitKeyword, "init", type.Name);
                         break;
                     }
-                    hasInit = true;
+                    hasInit = hasUnnamedInit = true;
                     type.AddMember(DeclareInit(type, init, scope));
                     break;
                 case FieldDeclarationSyntax or FunctionDeclarationSyntax or PropertyDeclarationSyntax:
@@ -512,7 +519,7 @@ internal sealed partial class Declarer(BinderContext context)
 
     private SourceMethodSymbol DeclareInit(SourceNamedTypeSymbol type, InitDeclarationSyntax syntax, ImportScope scope)
     {
-        var method = new SourceMethodSymbol(type, syntax, MethodSymbol.ConstructorName, MethodKind.Constructor, isStatic: false);
+        var method = new SourceMethodSymbol(type, syntax, syntax.Identifier?.Text ?? MethodSymbol.ConstructorName, MethodKind.Constructor, isStatic: false);
         method.DeclaredParameters = DeclareParameters(method, syntax.ParameterList.Parameters, scope);
         method.DeclaredReturnType = context.Void;
         return method;

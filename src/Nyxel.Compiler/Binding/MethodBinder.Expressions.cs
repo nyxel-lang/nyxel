@@ -454,6 +454,11 @@ internal sealed partial class MethodBinder
             Report(DiagnosticDescriptors.MemberNeedsReceiver, syntax, name, owner, receiver);
             return Bad(syntax);
         }
+        if (NamedInit(_containingType, name, inherited: true) is { } namedInit)
+        {
+            Report(DiagnosticDescriptors.NamedInitWithoutNew, syntax, $"{SymbolDisplay.FormatType(namedInit.ContainingType)}.{name}");
+            return Bad(syntax);
+        }
         // Pool where only Pool<T> exists: inside it, its static members are Pool<T>'s (ADR-0053).
         if (_scope.ReportTypeArgumentCount(name, 0, syntax))
         {
@@ -561,6 +566,11 @@ internal sealed partial class MethodBinder
             {
                 return Bad(syntax, receiver);
             }
+            if (onType && NamedInit(receiver.Type, name, inherited: true) is { } namedInit)
+            {
+                Report(DiagnosticDescriptors.NamedInitWithoutNew, syntax, $"{SymbolDisplay.FormatType(namedInit.ContainingType)}.{name}");
+                return Bad(syntax, receiver);
+            }
             Report(DiagnosticDescriptors.MemberNotFound, syntax.Name, name, SymbolDisplay.FormatType(receiver.Type));
             return Bad(syntax, receiver);
         }
@@ -648,7 +658,8 @@ internal sealed partial class MethodBinder
         }
         foreach (var current in types)
         {
-            var members = current.GetMembers(name);
+            // A named init is created with 'new', not found as a member (ADR-0008).
+            var members = current.GetMembers(name).Where(m => m is not MethodSymbol { IsNamedInit: true }).ToImmutableArray();
             var others = members.Where(m => m is not MethodSymbol).ToImmutableArray();
             if (others.Length > 0 && methods.Count == 0)
             {
@@ -675,6 +686,22 @@ internal sealed partial class MethodBinder
             }
             return false;
         }
+    }
+
+    /// <summary>
+    /// The init named <paramref name="name"/> of a type (ADR-0008); with <paramref name="inherited"/> also of its base
+    /// types, for diagnostics: named inits aren't inherited (ADR-0027).
+    /// </summary>
+    private static MethodSymbol? NamedInit(TypeSymbol type, string name, bool inherited)
+    {
+        for (TypeSymbol? current = type; current is not null; current = inherited ? current.BaseType : null)
+        {
+            if (current.GetMembers(name).OfType<MethodSymbol>().FirstOrDefault(m => m.IsNamedInit) is { } found)
+            {
+                return found;
+            }
+        }
+        return null;
     }
 
     /// <summary><c>Array.Empty&lt;int, int&gt;</c>, <c>list.Count&lt;int&gt;</c>: nothing by that name takes that many type arguments.</summary>

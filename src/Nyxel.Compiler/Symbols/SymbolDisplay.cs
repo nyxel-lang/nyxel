@@ -11,6 +11,8 @@ public static class SymbolDisplay
     public static string Format(Symbol symbol) => symbol switch
     {
         TypeSymbol type => FormatType(type),
+        MethodSymbol { IsNamedInit: true } namedInit =>
+            $"init {FormatType(namedInit.ContainingType)}.{namedInit.Name}({FormatParameters(namedInit)})",
         MethodSymbol { MethodKind: MethodKind.Constructor } constructor =>
             $"init {FormatType(constructor.ContainingType)}({FormatParameters(constructor)})",
         MethodSymbol method => $"{FormatType(method.ContainingType)}.{method.Name}{FormatTypeArguments(method)}({FormatParameters(method)})"

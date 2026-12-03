@@ -120,8 +120,23 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
   - 类型的头一行：`abstract` / `sealed` 照写，冒号后面先写基类（是 `object` 时不写），再写接口：`internal abstract class Enemy : global::IDescribable, global::System.IComparable<global::Enemy>`。struct 只写接口；`struct enum` 写在 `IUnion` 后面，`class enum` 写在 `closed record class` 后面。接口是 C# 的 `interface`。
   - 成员的修饰符照写，顺序是可见性、`static`、`abstract` / `virtual` / `sealed`、`override`。abstract 的函数一行，映射到函数名，以 `;` 结束；abstract 的属性是 `{ get; set; }`，映射到声明开头到类型。接口的成员不写修饰符：`string Describe();`、`string Name { get; }`。
   - 重写照抄的默认值（ADR-0052 决策 1）照写在 C# 的 override 上，C# 代码经子类调用时也是同一个默认值。重写的返回类型去掉的 `?` 在 C# 里看不见（`#nullable disable`），C# 认它是同一个签名。
-  - `init super(...)` 是构造函数头后面单独一行的 `: base(...)`，映射到 Nyxel 的那一句：断点停在基类部分构造之前。实参按源码顺序写，同调用。没写时不写，C# 自己调用基类不带实参的构造函数，Binder 已经确认它在。
+  - `init super(...)` 是构造函数头后面单独一行的 `: base(...)`，`init self(...)` 是 `: this(...)`，映射到 Nyxel 的那一句：断点停在基类部分构造（或者交给另一个 init）之前。实参按源码顺序写，同调用。没写时不写，C# 自己调用基类不带实参的构造函数，Binder 已经确认它在。调用命名 init 的见下面“命名 init”。
   - `super.Name` 是 `base.Name`。
+- **命名 init**（ADR-0008、ADR-0027，`Lowerer.LowerNamedInit`）：`init FromPolar(radius: float, angle: float)` 写成三样，跟在一起：
+  ```csharp
+  private Point(global::Point.__nyxel_FromPolar __nyxel_init, float radius, float angle)
+  {
+      ...
+  }
+  public static global::Point FromPolar(float radius, float angle) => new global::Point(default(global::Point.__nyxel_FromPolar), radius, angle);
+  private struct __nyxel_FromPolar { }
+  ```
+  - 构造函数多一个隐藏参数，类型是每个命名 init 各有的空 struct `__nyxel_名字`，传 `default(...)`。这样它和别的构造函数（带名字的、不带名字的）参数一样时也分得开。隐藏参数放在最前面：放在后面会排在有默认值的参数之后（CS1737）。
+  - 构造函数和标记类型是 `protected`，子类的 `init super.名字(...)` 写成 `: base(default(global::Projectile.__nyxel_Homing), power: 8, target: target)`；`init self.名字(...)` 同样写成 `: this(default(...), ...)`。struct、sealed 的类（protected 在里面只是警告 CS0628）和 `private init` 是 `private`。泛型类型的标记写在代进了类型实参的类型上：`global::Pool<string>.__nyxel_WithCapacity`。
+  - 静态方法的名字、参数（含默认值）同 init，按位置把参数交给构造函数。`init` 公开时它是 `public`，C# 代码写 `Point.FromPolar(1, 0.5f)`；`private` / `protected init` 的是 `private`，只给类型自己的 `new` 用（Binder 只让类型自己 `new` 它们）。abstract 的类没有静态方法：没法创建。
+  - Nyxel 的 `new Point.FromPolar(...)` 写成调用这个静态方法：构造函数是 protected，类型外面不能 `new` 它（CS0122）。
+  - 子类的命名 init 和基类的同名时（ADR-0027 允许），标记类型按名字隐藏基类的，写 `new`；静态方法只在基类那个公开、参数类型相同时才算隐藏（不同时 C# 报 CS0109），这时才写 `new`。
+  - 静态方法和标记类型是隐藏行。从 `new Point.FromPolar(...)` 单步进去应该穿过静态方法、停在构造函数的 `{`，还没在调试器里验证（debug-mapping.md“还没验证”）。
 - **泛型函数**（ADR-0012、ADR-0037，`Lowerer.TypeArguments`）：调用和函数名当值都写出类型实参，推断出来的也写，`global::System.Array.IndexOf<float>(weights, 0.5f)`、`global::System.Linq.Enumerable.ToList<int>`。C# 不再自己推断：字面量跟着有类型的实参推出的类型（`IndexOf<float>`）C# 推不出来，写出来就和 Binder 一致。写了类型实参，C# 只在同样个数类型参数的重载里选，选中的仍是 Binder 选的那个。
 - **Nyxel 自己声明的泛型**（ADR-0012、ADR-0031、ADR-0053）：
   - 类型和函数名后面写 `<T, U>`，约束写成 C# 的 `where` 子句，跟在同一行的末尾：`internal class Pool<T> where T : class`、`private static T Max<T>(T a, T b) where T : global::System.IComparable<T>`。约束的顺序 Nyxel 已经和 C# 一样（ADR-0012），照写：`class` / `struct` / `unmanaged` / `notnull` / 基类，接口和类型参数，`new()`。

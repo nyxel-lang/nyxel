@@ -48,52 +48,87 @@ internal sealed partial class MethodBinder
     }
 
     /// <summary>
-    /// <c>init super(...)</c> as the first statement of an init: the base part is built by one of the base type's
-    /// inits, chosen by the arguments as for <c>new</c> (ADR-0013, ADR-0027). Named inits come later.
+    /// The first statement of an init that calls another (ADR-0013, ADR-0027): <c>init super(...)</c> and
+    /// <c>init super.Homing(...)</c> build the base part with one of the base type's inits, <c>init self(...)</c> and
+    /// <c>init self.Small(...)</c> hand the whole value to another init of this type. The init is chosen by the
+    /// arguments as for <c>new</c>; a named one is the only one with its name.
     /// </summary>
     private BoundStatement BindInitStatement(InitStatementSyntax syntax)
     {
-        var receiver = syntax.Receiver.Kind == SyntaxKind.SuperKeyword ? "super" : "self";
-        var written = $"init {receiver}{(syntax.Name is { } written1 ? "." + written1.Text : "")}(...)";
+        var isSuper = syntax.Receiver.Kind == SyntaxKind.SuperKeyword;
+        var receiver = isSuper ? "super" : "self";
+        var name = syntax.Name is { IsMissing: false } nameToken ? nameToken.Text : null;
+        var written = $"init {receiver}{(name is null ? "" : "." + name)}(...)";
         var isFirst = !_function.IsLambda && _method?.Syntax is InitDeclarationSyntax init && ReferenceEquals(init.Body.Statements.FirstOrDefault(), syntax);
         if (!isFirst)
         {
             Report(DiagnosticDescriptors.InitCallNotFirst, syntax.InitKeyword, written);
             return new BoundExpressionStatement(syntax, Bad(syntax));
         }
-        if (syntax.Name is { } name)
+        NamedTypeSymbol target;
+        if (!isSuper)
         {
-            return new BoundExpressionStatement(syntax, NotSupported(name, "A named 'init'"));
+            target = _containingType;
         }
-        if (receiver == "self")
+        else if (_containingType.TypeKind != TypeKind.Class || _containingType.IsDataEnum || _containingType.BaseType is not { } baseType)
         {
-            return new BoundExpressionStatement(syntax, NotSupported(syntax.Receiver, "'init self(...)', which goes with named inits,"));
-        }
-        if (_containingType.TypeKind != TypeKind.Class || _containingType.IsDataEnum || _containingType.BaseType is not { } baseType)
-        {
-            Report(DiagnosticDescriptors.SuperNotAvailable, syntax.Receiver, "init super(...)", "is for classes; a struct has no base type to build");
+            Report(DiagnosticDescriptors.SuperNotAvailable, syntax.Receiver, written, "is for classes; a struct has no base type to build");
             return new BoundExpressionStatement(syntax, Bad(syntax));
         }
-        _initCallInProgress = "init super(...)";
+        else
+        {
+            target = baseType;
+        }
+        _initCallInProgress = written;
         try
         {
             var arguments = BindArguments(syntax.ArgumentList);
-            if (arguments.Any(a => a.HasErrors))
+            if (arguments.Any(a => a.HasErrors) || syntax.Name is { IsMissing: true })
             {
                 return new BoundExpressionStatement(syntax, Bad(syntax));
             }
-            var constructors = baseType.GetMembers(MethodSymbol.ConstructorName).OfType<MethodSymbol>().Where(c => !c.IsStatic).ToImmutableArray();
-            var resolved = Resolve(syntax, $"init {SymbolDisplay.FormatType(baseType)}", constructors.CastArray<Symbol>(), arguments);
-            if (resolved is not { Member: MethodSymbol constructor } result || !CheckAccessible(constructor, syntax.Receiver))
+            var shown = SymbolDisplay.FormatType(target);
+            var constructors = name is null
+                ? target.GetMembers(MethodSymbol.ConstructorName).OfType<MethodSymbol>().Where(c => !c.IsStatic).ToImmutableArray()
+                : NamedInit(target, name, inherited: false) is { } namedInit ? [namedInit] : [];
+            if (constructors.IsEmpty)
+            {
+                ReportNoSuchInit(syntax, target, name, receiver);
+                return new BoundExpressionStatement(syntax, Bad(syntax));
+            }
+            var label = name is null ? $"init {shown}" : $"init {shown}.{name}";
+            var resolved = Resolve(syntax, label, constructors.CastArray<Symbol>(), arguments);
+            if (resolved is not { Member: MethodSymbol constructor } result || (isSuper && !CheckAccessible(constructor, syntax.Name ?? syntax.Receiver)))
             {
                 return new BoundExpressionStatement(syntax, Bad(syntax));
             }
-            return new BoundInitCall(syntax, constructor, result.Arguments);
+            return new BoundInitCall(syntax, constructor, result.Arguments, isDelegation: !isSuper);
         }
         finally
         {
             _initCallInProgress = null;
         }
+    }
+
+    /// <summary>
+    /// <c>init self.Name(...)</c> or <c>init super.Name(...)</c> without an init by that name, or <c>init self(...)</c>,
+    /// <c>init super(...)</c> of a type whose inits all have names.
+    /// </summary>
+    private void ReportNoSuchInit(InitStatementSyntax syntax, NamedTypeSymbol target, string? name, string receiver)
+    {
+        var shown = SymbolDisplay.FormatType(target);
+        if (name is null)
+        {
+            // A .NET type whose constructors are all hidden from other assemblies has none either.
+            var first = target.GetMembers().OfType<MethodSymbol>().FirstOrDefault(m => m.IsNamedInit);
+            Report(DiagnosticDescriptors.NoSuchInit, syntax.Receiver, shown, first is null ? "init that can be called here" : "init without a name",
+                first is null ? "" : $"; its inits have names, as in 'init {receiver}.{first.Name}(...)'");
+            return;
+        }
+        var hint = NamedInit(target, name, inherited: true) is { } further
+            ? $"; named inits aren't inherited (ADR-0027), so only '{SymbolDisplay.FormatType(further.ContainingType)}' has one"
+            : "";
+        Report(DiagnosticDescriptors.NoSuchInit, syntax.Name!, shown, $"init named '{name}'", hint);
     }
 
     /// <summary>
@@ -116,9 +151,13 @@ internal sealed partial class MethodBinder
             .Any(c => !c.IsStatic && IsAccessibleHere(c.Accessibility, baseType) && c.Parameters.All(p => p.HasDefaultValue || p.IsParams));
         if (!callable)
         {
+            // A base type whose inits all have names is built with one of them (ADR-0027).
+            var call = baseType.GetMembers(MethodSymbol.ConstructorName).IsEmpty && NamedInitsOf(baseType).FirstOrDefault() is { } named
+                ? $"init super.{named.Name}(...)"
+                : "init super(...)";
             var hint = method.Syntax is null
-                ? $"; give '{_containingType.Name}' an init that starts with 'init super(...)'"
-                : "; start this init with 'init super(...)'";
+                ? $"; give '{_containingType.Name}' an init that starts with '{call}'"
+                : $"; start this init with '{call}'";
             Report(DiagnosticDescriptors.NoBaseInit, method.NameLocation, SymbolDisplay.FormatType(baseType), _containingType.Name, hint);
         }
     }

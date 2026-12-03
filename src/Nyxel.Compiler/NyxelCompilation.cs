@@ -152,6 +152,7 @@ public sealed class NyxelCompilation
                     CheckFlow(context, type, method, body);
                 }
             }
+            CheckInitCycles(context, bodies);
             Declarer.CheckDefaultValues(context, declared, defaultValues);
             _program = new BoundProgram(declared, bodies, initializers, defaultValues, diagnostics.ToImmutable());
         }
@@ -167,6 +168,43 @@ public sealed class NyxelCompilation
             _ => [],
         });
 
+    /// <summary>
+    /// Inits that hand the value to one another with <c>init self(...)</c> in a circle, which would never build it
+    /// (C#'s CS0516 and CS0768). Each init of the circle is reported at its <c>init self</c>.
+    /// </summary>
+    private static void CheckInitCycles(BinderContext context, Dictionary<SourceMethodSymbol, BoundBlock> bodies)
+    {
+        var delegations = new Dictionary<SourceMethodSymbol, (BoundInitCall Call, SourceMethodSymbol Target)>(ReferenceEqualityComparer.Instance);
+        foreach (var (method, body) in bodies)
+        {
+            if (body.Statements.FirstOrDefault() is BoundInitCall { IsDelegation: true, Constructor: SourceMethodSymbol target } call)
+            {
+                delegations.Add(method, (call, target));
+            }
+        }
+        foreach (var (method, (call, _)) in delegations)
+        {
+            var chain = new List<SourceMethodSymbol> { method };
+            for (var next = delegations[method].Target; ; next = delegations[next].Target)
+            {
+                if (ReferenceEquals(next, method))
+                {
+                    var path = string.Join(" -> ", chain.Append(method).Select(Shown));
+                    context.Report(DiagnosticDescriptors.InitCycle, method.ContainingType.SyntaxTree, call.Syntax, Shown(method), path);
+                    break;
+                }
+                // A circle further on, without this init, is reported at its own inits.
+                if (chain.Contains(next) || !delegations.ContainsKey(next))
+                {
+                    break;
+                }
+                chain.Add(next);
+            }
+        }
+
+        static string Shown(SourceMethodSymbol init) => init.IsNamedInit ? $"init {init.Name}" : "init";
+    }
+
     private static void CheckFlow(BinderContext context, SourceNamedTypeSymbol type, SourceMethodSymbol method, BoundBlock body)
     {
         if (method.Syntax is null)
@@ -177,7 +215,8 @@ public sealed class NyxelCompilation
         {
             context.Report(DiagnosticDescriptors.NotAllPathsReturn, type.SyntaxTree, method.NameLocation, method.Name);
         }
-        if (method.MethodKind == MethodKind.Constructor)
+        // An init that starts with 'init self(...)' leaves the fields to the init it calls (ADR-0013).
+        if (method.MethodKind == MethodKind.Constructor && body.Statements.FirstOrDefault() is not BoundInitCall { IsDelegation: true })
         {
             // Fields and auto properties (ADR-0044) without an initial value.
             var unset = type.GetMembers().Where(m => m switch

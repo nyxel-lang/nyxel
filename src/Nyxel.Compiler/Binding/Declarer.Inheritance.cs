@@ -356,7 +356,7 @@ internal sealed partial class Declarer
             }
             foreach (var member in type.GetMembers())
             {
-                if (member is not (SourceMethodSymbol { IsOverride: true } or SourcePropertySymbol { IsOverride: true } or SourceMethodSymbol { MethodKind: not MethodKind.Ordinary })
+                if (member is not (SourceMethodSymbol { IsOverride: true } or SourcePropertySymbol { IsOverride: true } or SourceMethodSymbol { MethodKind: not MethodKind.Ordinary, IsNamedInit: false })
                     && !_implementations.ContainsKey(member))
                 {
                     CheckNameAgainstBaseTypes(type, member);
@@ -596,7 +596,10 @@ internal sealed partial class Declarer
             : BaseTypesOf(type);
         foreach (var baseType in baseTypes)
         {
-            var inherited = baseType.GetMembers(member.Name).Where(m => IsInherited(m) && m is not NamedTypeSymbol).ToList();
+            // Named inits aren't inherited (ADR-0027): each class may have its own by a name its base type's has.
+            var isNamedInit = member is MethodSymbol { IsNamedInit: true };
+            var inherited = baseType.GetMembers(member.Name)
+                .Where(m => IsInherited(m) && m is not NamedTypeSymbol && !(isNamedInit && m is MethodSymbol { IsNamedInit: true })).ToList();
             if (inherited.Count == 0)
             {
                 continue;

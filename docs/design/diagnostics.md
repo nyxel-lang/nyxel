@@ -233,7 +233,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2041` | 不能创建这个类型的值：静态类、抽象类、接口；类型参数没有 `new()` 约束，或者 `new T(...)` 带了实参（ADR-0053 决策 2） | `new Console()`、`T: struct` 时 `new T()` |
 | `NYX2042` | `as` 不能做这种转换（ADR-0014） | `"3" as int` |
 | `NYX2043` | 可能失败的向下转换写了 `as`（ADR-0014） | `other as Projectile` 写成 `if other is Projectile` |
-| `NYX2044` | 成员是私有或受保护的 |  |
+| `NYX2044` | 成员是私有或受保护的。`protected init` 只有类型自己能 `new`，子类用 `init super(...)`（同 C# 的 CS0122） | 子类里的 `new Projectile.Spent()`，`Spent` 是 `protected init` |
 | `NYX2045` | 输出可执行程序，但没有 `Main`（ADR-0036） | 加 `static func Main()` |
 | `NYX2046` | 有两个以上 `Main`（ADR-0036） |  |
 | `NYX2047` | `Main` 的参数或返回类型不对（ADR-0036） | `static func Main(args: array<string>) -> int` |
@@ -341,6 +341,9 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2149` | Nyxel 的类型和生成的 C# 类同名：放扩展的 `Vector3Extensions`（ADR-0054），或者放 enum 函数的 `ElementExtensions`（ADR-0029） | 同一个命名空间里有 `extension Vector3` 又声明了 `class Vector3Extensions` |
 | `NYX2150` | `public extension` 扩展的类型（或者它的类型实参）不是 `public` 的（ADR-0054 决策 1，同 C# 的 CS0051） | `public extension Enemy`，`Enemy` 没写 `public` |
 | `NYX2151` | `extension` 后面的类型里有像类型参数的名字（`T`、`TKey`），又没有这个类型：多半是漏写了 `extension<T>`（ADR-0031），消息给出写法 | `extension List<T> { ... }` 写成 `extension<T> List<T>` |
+| `NYX2152` | 没有这个 init（ADR-0008、ADR-0027）：`new 类型.名字(...)`、`init self.名字(...)`、`init super.名字(...)` 的类型没有这个名字的 init，命名 init 不继承，只有基类有时消息说明（`new` 的还给出声明的写法），是个函数时提示去掉 `new`；或者类型的 init 都有名字，却写了 `new 类型(...)`、`init self(...)`、`init super(...)`，消息给出命名 init 的写法 | 只有 `Projectile` 有 `init Homing` 时的 `new Fireball.Homing(...)`；`struct Point` 只有 `init FromPolar` 时的 `new Point()` |
+| `NYX2153` | 命名 init 没写 `new`，当成函数调用（ADR-0008） | `Point.FromPolar(radius = 1, angle = 0)` |
+| `NYX2154` | `init self(...)` 绕了一圈回到自己（同 C# 的 CS0516、CS0768）：这些 init 谁也不构造这个值。圈上的每个 init 都在它的 `init self` 上报，消息列出这一圈 | `init() { init self.Small() }` 和 `init Small() { init self() }` |
 
 ## 不在语法阶段报的
 

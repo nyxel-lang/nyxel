@@ -40,6 +40,12 @@ public abstract class MethodSymbol : Symbol
 
     public abstract MethodKind MethodKind { get; }
 
+    /// <summary>
+    /// <c>init FromPolar(...)</c> (ADR-0008): an init with a name of its own instead of <c>.ctor</c>, created with
+    /// <c>new Point.FromPolar(...)</c> and not found as a member by its name.
+    /// </summary>
+    public bool IsNamedInit => MethodKind == MethodKind.Constructor && Name != ConstructorName;
+
     public abstract NamedTypeSymbol ContainingType { get; }
 
     public override Symbol ContainingSymbol => ContainingType;

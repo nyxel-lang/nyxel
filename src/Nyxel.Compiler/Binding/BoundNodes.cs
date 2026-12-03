@@ -48,14 +48,18 @@ internal sealed class BoundExpressionStatement(SyntaxNode syntax, BoundExpressio
 }
 
 /// <summary>
-/// <c>init super(...)</c>: the first statement of an init, which builds the base part with one of the base type's
-/// inits (ADR-0013, ADR-0027). C#'s <c>: base(...)</c>.
+/// <c>init super(...)</c> or <c>init self(...)</c>, named or not: the first statement of an init, which builds the base
+/// part with one of the base type's inits, or hands the whole value to another init of its own type (ADR-0013,
+/// ADR-0027). C#'s <c>: base(...)</c> and <c>: this(...)</c>.
 /// </summary>
-internal sealed class BoundInitCall(SyntaxNode syntax, MethodSymbol constructor, ImmutableArray<BoundArgument> arguments) : BoundStatement(syntax)
+internal sealed class BoundInitCall(SyntaxNode syntax, MethodSymbol constructor, ImmutableArray<BoundArgument> arguments, bool isDelegation) : BoundStatement(syntax)
 {
     public MethodSymbol Constructor { get; } = constructor;
 
     public ImmutableArray<BoundArgument> Arguments { get; } = arguments;
+
+    /// <summary><c>init self(...)</c>: the other init builds the value, fields and base part included.</summary>
+    public bool IsDelegation { get; } = isDelegation;
 }
 
 /// <summary><c>target = value</c>; the value is already converted to the target's type.</summary>

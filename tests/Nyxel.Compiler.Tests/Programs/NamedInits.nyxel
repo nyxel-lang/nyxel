@@ -1,0 +1,117 @@
+import System
+import System.Collections.Generic
+
+/// A point made from x and y, or from a radius and an angle (ADR-0008).
+struct Point {
+    public let X: float
+    public let Y: float
+
+    init(x: float, y: float) {
+        self.X = x
+        self.Y = y
+    }
+
+    init FromPolar(radius: float, angle: float) {
+        init self(x = radius * MathF.Cos(angle), y = radius * MathF.Sin(angle))
+    }
+
+    // Hands the value to another named init, then changes it: the fields were set there.
+    init Diagonal(size: float = 1) {
+        init self.FromPolar(radius = size, angle = 0)
+        self.Y = size
+    }
+
+    public func Describe(self) -> string = $"({self.X}, {self.Y})"
+}
+
+class Projectile {
+    public let Power: int
+    public var Target: string = "nothing"
+
+    init(power: int) {
+        self.Power = power
+    }
+
+    init Homing(power: int, target: string) {
+        init self(power = power)
+        self.Target = target
+    }
+
+    // Only for derived classes to build their base part with.
+    protected init Spent() {
+        self.Power = 0
+        self.Target = "spent"
+    }
+
+    public func Describe(self) -> string = $"{self.Power} at {self.Target}"
+}
+
+class Fireball : Projectile {
+    public let Radius: float
+
+    init(power: int, radius: float) {
+        init super(power = power)
+        self.Radius = radius
+    }
+
+    init Small() {
+        init self(power = 5, radius = 0.5)
+    }
+
+    init Seeking(target: string) {
+        init super.Homing(power = 8, target = target)
+        self.Radius = 1
+    }
+
+    // The same name as Projectile's: named inits aren't inherited (ADR-0027), so each class has its own.
+    init Homing(power: int, target: string) {
+        init super.Homing(power = power * 2, target = target)
+        self.Radius = 2
+    }
+
+    init Dud() {
+        init super.Spent()
+        self.Radius = 0
+    }
+
+    public func Size(self) -> string = $"radius {self.Radius}"
+}
+
+/// A generic class whose only init has a name.
+class Pool<T> {
+    public let Capacity: int
+    let items: List<T>
+
+    init WithCapacity(capacity: int) {
+        self.Capacity = capacity
+        self.items = new List<T>(capacity)
+    }
+}
+
+class SlimePool : Pool<string> {
+    init() {
+        init super.WithCapacity(capacity = 4)
+    }
+}
+
+class Program {
+    static func Main() {
+        Console.WriteLine(new Point(x = 1, y = 2).Describe())
+        Console.WriteLine(new Point.FromPolar(radius = 3, angle = 0).Describe())
+        Console.WriteLine(new Point.Diagonal().Describe())
+        Console.WriteLine(new Point.Diagonal(size = 4).Describe())
+
+        Console.WriteLine(new Projectile.Homing(power = 3, target = "slime").Describe())
+        let small = new Fireball.Small()
+        Console.WriteLine($"{small.Describe()}, {small.Size()}")
+        let seeking = new Fireball.Seeking(target = "bat")
+        Console.WriteLine($"{seeking.Describe()}, {seeking.Size()}")
+        let homing = new Fireball.Homing(power = 4, target = "rat")
+        Console.WriteLine($"{homing.Describe()}, {homing.Size()}")
+        let dud = new Fireball.Dud()
+        Console.WriteLine($"{dud.Describe()}, {dud.Size()}")
+
+        Console.WriteLine(new Pool<int>.WithCapacity(capacity = 8).Capacity)
+        Console.WriteLine(new SlimePool().Capacity)
+    }
+}

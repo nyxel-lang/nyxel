@@ -560,9 +560,12 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
         var modifiers = MemberModifiers(type, CSharpAccessibility(type, method.Accessibility), method.IsStatic, method.IsAbstract, method.IsVirtual, method.IsOverride, method.IsSealed);
         // An override takes its constraints from the function it overrides; C# doesn't let it write them (CS0460).
         var constraints = method.IsOverride ? "" : ConstraintClauses(method.TypeParameters);
-        var header = method.MethodKind == MethodKind.Constructor
-            ? $"{Modifiers(method.Accessibility, isStatic: false)}{Escape(type.Name)}({parameters})"
-            : $"{modifiers}{readOnly}{TypeName(method.ReturnType)} {Escape(method.Name)}{TypeParameterList(method.TypeParameters)}({parameters}){constraints}";
+        var header = method switch
+        {
+            { IsNamedInit: true } => $"{Modifiers(NamedInitConstructorAccessibility(type, method), isStatic: false)}{Escape(type.Name)}({string.Join(", ", parameters.Length == 0 ? [NamedInitMarkerParameter(method)] : new[] { NamedInitMarkerParameter(method), parameters })})",
+            { MethodKind: MethodKind.Constructor } => $"{Modifiers(method.Accessibility, isStatic: false)}{Escape(type.Name)}({parameters})",
+            _ => $"{modifiers}{readOnly}{TypeName(method.ReturnType)} {Escape(method.Name)}{TypeParameterList(method.TypeParameters)}({parameters}){constraints}",
+        };
         if (method.IsAbstract)
         {
             _writer.WriteMapped(_source, ((FunctionDeclarationSyntax)method.Syntax!).Identifier.Span, header + ";");
@@ -572,12 +575,71 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
         if (program.Bodies[method].Statements.FirstOrDefault() is BoundInitCall initCall)
         {
             // Mapped to the 'init super(...)' line, so that the debugger stops there before the base part is built.
+            // A named init is reached through its constructor, the marker first (LowerNamedInit).
+            var keyword = initCall.IsDelegation ? "this" : "base";
+            var marker = initCall.Constructor.IsNamedInit ? $"default({NamedInitMarker(initCall.Constructor)})" : "";
+            var arguments = string.Join(", ", new[] { marker, Arguments(initCall.Arguments) }.Where(a => a.Length > 0));
             _writer.Indent();
-            _writer.WriteMapped(_source, initCall.Syntax.Span, $": base({Arguments(initCall.Arguments)})");
+            _writer.WriteMapped(_source, initCall.Syntax.Span, $": {keyword}({arguments})");
             _writer.Unindent();
         }
         LowerBody(method);
+        if (method.IsNamedInit)
+        {
+            LowerNamedInit(type, method);
+        }
     }
+
+    /// <summary>
+    /// What C# sees of a named init besides its constructor (ADR-0008): a static method by its name that creates the
+    /// value, which is how Nyxel's <c>new Point.FromPolar(...)</c> is written too, and the empty struct whose
+    /// <c>default</c> goes first to the constructor. The marker keeps the constructor apart from the others, named or
+    /// not, even when their parameters are the same; going first, it stays clear of parameters with default values.
+    /// An abstract class has no static method: nothing creates it. Each is <c>new</c> where it hides a base class's.
+    /// </summary>
+    private void LowerNamedInit(SourceNamedTypeSymbol type, SourceMethodSymbol method)
+    {
+        var baseInit = BaseNamedInit(type, method.Name);
+        if (!type.IsAbstract)
+        {
+            var parameters = string.Join(", ", method.Parameters.Select(p => $"{TypeName(p.Type)} {Escape(p.Name)}{DefaultValue(p)}"));
+            var arguments = string.Join(", ", method.Parameters.Select(p => Escape(p.Name)).Prepend($"default({NamedInitMarker(method)})"));
+            var hides = baseInit is { Accessibility: Accessibility.Public, ContainingType.IsAbstract: false }
+                && baseInit.Parameters.Length == method.Parameters.Length
+                && baseInit.Parameters.Zip(method.Parameters).All(pair => Conversions.IsSameRuntimeType(pair.First.Type, pair.Second.Type));
+            var access = method.Accessibility == Accessibility.Public ? Accessibility.Public : Accessibility.Private;
+            _writer.WriteHidden($"{Modifiers(access, isStatic: true)}{(hides ? "new " : "")}{TypeName(type)} {Escape(method.Name)}({parameters}) => new {TypeName(type)}({arguments});");
+        }
+        var markerHides = baseInit is { Accessibility: not Accessibility.Private };
+        _writer.WriteHidden($"{Modifiers(NamedInitConstructorAccessibility(type, method), isStatic: false)}{(markerHides ? "new " : "")}struct {NamedInitMarkerName(method)} {{ }}");
+    }
+
+    /// <summary>
+    /// The constructor of a named init is for <c>init super.Name(...)</c> in derived classes: protected, unless the
+    /// init is private or nothing derives from the type (a struct, a sealed class).
+    /// </summary>
+    private static Accessibility NamedInitConstructorAccessibility(SourceNamedTypeSymbol type, MethodSymbol method) =>
+        type.TypeKind == TypeKind.Struct || type.IsSealed || method.Accessibility == Accessibility.Private ? Accessibility.Private : Accessibility.Protected;
+
+    /// <summary>The init named <paramref name="name"/> of the nearest base class that has one, whose members a C# name would hide.</summary>
+    private static MethodSymbol? BaseNamedInit(SourceNamedTypeSymbol type, string name)
+    {
+        for (var baseType = type.BaseType; baseType is not null; baseType = baseType.BaseType)
+        {
+            if (baseType.GetMembers(name).OfType<MethodSymbol>().FirstOrDefault(m => m.IsNamedInit) is { } found)
+            {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static string NamedInitMarkerName(MethodSymbol namedInit) => $"__nyxel_{namedInit.Name}";
+
+    /// <summary><c>global::Game.Point.__nyxel_FromPolar</c>, of the type as the init's caller has it (<c>Pool&lt;Slime&gt;</c>).</summary>
+    private static string NamedInitMarker(MethodSymbol namedInit) => $"{TypeName(namedInit.ContainingType)}.{NamedInitMarkerName(namedInit)}";
+
+    private static string NamedInitMarkerParameter(MethodSymbol namedInit) => $"{NamedInitMarker(namedInit)} __nyxel_init";
 
     /// <summary><c>&lt;T, U&gt;</c> after the name of a generic type or function.</summary>
     private static string TypeParameterList(IEnumerable<TypeParameterSymbol> typeParameters)
@@ -717,7 +779,7 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 Mapped(statement, $"{Expression(expression.Expression)};");
                 break;
             case BoundInitCall:
-                // Written as ': base(...)' after the constructor's parameters (LowerMethod).
+                // Written as ': base(...)' or ': this(...)' after the constructor's parameters (LowerMethod).
                 break;
             case BoundAssignment { Target: BoundPropertyAccess { Property: ExtensionPropertySymbol { Setter: { } setter } property } target } assignment:
                 // The setter of an extension property, called as the static method C# makes of it.
@@ -995,6 +1057,9 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 return ($"{ExtensionsName(call.Method.ContainingType)}.{Escape(call.Method.Name)}({receiverAndArguments})", PrimaryPrecedence);
             case BoundCall call:
                 return ($"{Receiver(call.Receiver, call.Method.ContainingType)}.{Escape(call.Method.Name)}{TypeArguments(call.Method)}({Arguments(call.Arguments)})", PrimaryPrecedence);
+            case BoundObjectCreation { Constructor.IsNamedInit: true } creation:
+                // The static method C# sees the named init as (ADR-0008): its constructor is protected.
+                return ($"{TypeName(creation.Type)}.{Escape(creation.Constructor.Name)}({Arguments(creation.Arguments)})", PrimaryPrecedence);
             case BoundObjectCreation creation:
                 return ($"new {TypeName(creation.Type)}({Arguments(creation.Arguments)})", PrimaryPrecedence);
             case BoundTypeParameterCreation creation:

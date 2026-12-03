@@ -365,8 +365,8 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - **默认值**（ADR-0052 决策 1）在第 5 遍之后比（`Declarer.CheckDefaultValues`，由 `NyxelCompilation.Bind` 调）：要绑定出来才知道值。重写和实现的每个参数，和对方的比有没有默认值、值是否相等（常量；`null` 和 struct 的全零都算 null，同 .NET 元数据存的）。不同报 NYX2123 / 2129。
 - **函数体**：abstract 和接口的函数没有体，不绑定（默认值照绑）。
   - `super.Name`（`BindSuper`）：只能在 `.` 前面，在有 `self` 的函数和 `init` 里；绑成类型是基类型的 `BoundSuper`，之后同普通的接收者，成员按基类型查。abstract 的成员报 NYX2139。
-  - `init super(...)`（`BindInitStatement`）：只能是 `init` 的第一句（NYX2136），只给 class（NYX2138）；按实参在基类型的 `init` 里做重载决议，绑成 `BoundInitCall`。绑定实参时 `_initCallInProgress` 不让用 `self` 和 `super`（NYX2137）。命名 init、`init self(...)` 报 NYX2001。
-  - 没写 `init super(...)` 的 `init`、类自动有的 `init`（`CheckBaseInit`）：基类型要有能不带实参调用、这里看得见的 `init`（参数都有默认值也行），没有 NYX2135。
+  - `init super(...)`、`init super.名字(...)`（`BindInitStatement`）：只能是 `init` 的第一句（NYX2136），只给 class（NYX2138）；按实参在基类型的 `init` 里做重载决议，绑成 `BoundInitCall`。绑定实参时 `_initCallInProgress` 不让用 `self` 和 `super`（NYX2137）。命名的和 `init self(...)` 见“命名 init 和调用别的 init”。
+  - 没写 `init super(...)` 的 `init`、类自动有的 `init`（`CheckBaseInit`）：基类型要有能不带实参调用、这里看得见的 `init`（参数都有默认值也行），没有 NYX2135；基类的 init 都有名字时提示写 `init super.名字(...)`。
   - `protected` 的实例成员经别的值用（`CheckProtectedReceiver`）：值的类型要是本类型或它的子类，同 C# 的 CS1540，否则 NYX2140。
 - **降级**见 lowering.md“继承和接口”。
 - 对照 C# 的行为用 Roslyn 确认过（重写换参数名和默认值时按静态类型取、隐藏只警告、跨层重载选子类的 `Add(object)`、`ToString` 去掉 `?`），见 ADR-0052 背景。`InheritanceTests` 在测试里编译一个 C# 库，有 abstract 基类、重载的 virtual 方法、带事件的接口；一个测试把继承它的 Nyxel 类和库一起运行，C# 调到 Nyxel 的重写。
@@ -412,12 +412,27 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - **降级**见 lowering.md“Nyxel 自己声明的扩展”。
 - 测试：`ExtensionDeclarationTests`（块和成员的声明、名字、函数体、调用，另有一个测试把 `public extension` 编成程序集、让 C# 代码调用）；新程序 Programs/ExtensionBlocks.nyxel。
 
+### 命名 init 和调用别的 init（2026-12-02，ADR-0008、ADR-0013、ADR-0027）
+
+`init FromPolar(...)`、`new Point.FromPolar(...)`、`init self(...)`、`init self.名字(...)`、`init super.名字(...)`。代码在 `Declarer.DeclareMembers`、`MethodBinder.Calls.cs`（`BindCreated`、`BindObjectCreation`）、`MethodBinder.Inheritance.cs`（`BindInitStatement`）、`NyxelCompilation.CheckInitCycles`。
+
+- **符号**：命名 init 是 `MethodKind.Constructor` 的 `SourceMethodSymbol`，名字是它自己的（不是 `.ctor`），`MethodSymbol.IsNamedInit` 认它。所以按 `.ctor` 找构造函数的地方（`new 类型(...)`、`init super(...)`、`CheckBaseInit`、`new()` 约束的 `CanCreateWithoutArguments`）都不会碰到它；按 `Constructor` 判断“在 init 里”的地方（给 `let` 字段和只读属性赋值、struct 的 `self` 能改、确定赋值）对它照样成立。
+- **声明**（第 4 遍）：命名 init 和别的成员共用名字（`CheckName`，重名 NYX2033），C# 那边它是同名的静态方法。不带名字的最多一个（NYX2033）。声明了任何 init 就没有自动的 `init`，没有初始值的字段要每个 init 都赋值，命名的也算。
+- **不继承**（ADR-0027）：`LookupMembers` 不返回命名 init，`new 类型.名字(...)` 只在这个类型自己的成员里找（`NamedInit(type, name, inherited: false)`）。子类可以有和基类同名的命名 init；别的成员和基类的命名 init 同名、命名 init 和基类的别的成员同名报 NYX2125（`CheckNameAgainstBaseTypes` 现在也查命名 init，跳过基类的命名 init）。
+- **`new 类型.名字(...)`**（`BindCreated`）：`.` 左边是类型、右边不是嵌套类型时，找这个类型的命名 init；没有报 NYX2152，只有基类有时说明不继承并给出声明的写法，是静态函数时提示去掉 `new`。之后同 `new 类型(...)`：abstract 的类报 NYX2041，按实参只在这一个 init 上做决议。类型的 init 都有名字时 `new 类型(...)` 报 NYX2152，给出命名的写法。
+- **没写 `new`**：`Point.FromPolar(...)` 和类型里不带接收者的 `FromPolar(...)` 找不到成员时，看有没有这个名字的命名 init（含基类的），有就报 NYX2153。
+- **`new` 和可见性**（`CheckCreatable`）：`private init` 只有类型自己能 `new`，`protected init` 也是：子类用 `init super(...)` 构造基类部分，C# 不让子类拿 protected 的构造函数 `new` 一个完整的值（CS0122）。命名的、不带名字的都按这条。`init super...` 照旧按 `CheckAccessible`，protected 的子类能用。
+- **`init self(...)`、`init self.名字(...)`**（`BindInitStatement`）：同 `init super`，只能是第一句（NYX2136）、实参里不能用 `self` 和 `super`（NYX2137）；在本类型的不带名字的 init 或这个名字的命名 init 里决议，class 和 struct 都能写。找不到报 NYX2152（类型的 init 都有名字时给出 `init self.名字(...)`）。`init super.名字(...)` 在基类型的命名 init 里找，只有更上层的基类有时说明不继承。绑成 `BoundInitCall`，`IsDelegation` 区分 `self` 和 `super`。
+- **委托了的 init**：不再调用基类的 init（`CheckBaseInit` 看到 `init` 语句就不查），确定赋值也不查（`CheckFlow`）：字段由被委托的 init 赋值。之后照样能给 `let` 字段赋值，同 C#。
+- **成环**（`CheckInitCycles`，绑完所有函数体以后）：沿 `init self` 走，回到自己的 init 报 NYX2154，圈上每个 init 各报一次，消息列出这一圈；自己调自己也算。只是走进别的圈的不报。同 C# 的 CS0516、CS0768。
+- **降级**见 lowering.md“命名 init”。
+- 测试：`InitTests`（声明、创建、`init self`、`init super.名字`、消息，另有一个测试让 C# 代码调用编出的程序集里的命名 init）；新程序 Programs/NamedInits.nyxel。
+
 ## 已知限制
 
 和设计不同、或者还没做到的，随实现逐条消失：
 
 - 继承和接口：
-  - 命名 init、`init self(...)`、`init super.名字(...)` 报 NYX2001（ADR-0008、ADR-0027 已定，还没实现）。
   - 实现 .NET 接口里重载了的函数（一个类型里两个同名、不写 `override` 的函数，ADR-0011 的例外）还报 NYX2033；接口的事件、索引器、静态抽象成员报 NYX2001。带 `out` / `ref` 参数的重写和实现随 `ref` 参数一起做。
   - 函数当值（`a.G` 不加括号）时不查 `protected` 经别的值用（CS1540）。
   - 接口函数的 `var self` 编进别的程序集要靠特性，随 M3 读 Nyxel 程序集一起做（ADR-0052 后果）。
@@ -426,6 +441,8 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - `match` 取数据时名字和数据项名是同一组、顺序却不同的警告（ADR-0024）：编译器还没有警告。
 - 比较和区间之间的覆盖关系不算（`case < 10` 之后的 `case 5` 不报到不了），见上面“覆盖”。
 - 元数据的类型只看 public 的；嵌套类型、事件、`params` 的展开形式还不支持。
+- 成员和所在的类型同名（`class Point` 里的 `func Point(self)`、`init Point()`）没有查，到 Roslyn 报 CS0542，按 NYX2053 内部错误出来。要报错还是降级时改名，见 STATUS“待决定”。
+- C# 那边的类型（M3 之前也包括别的程序集里的 Nyxel 类型）没有命名 init：`init super.名字(...)` 只认本次编译的 Nyxel 基类。
 - 扩展：
   - Nyxel 自己的扩展：struct（或可能是 struct 的 T）的扩展属性带 `set` 报 NYX2001（ADR-0054 后果）；扩展里的运算符随运算符一步做；别的块的私有成员按找不到报 NYX2007，不说是私有的；查和被扩展类型同名时看不到 .NET 类型的事件（读元数据时还不读事件）。
   - C# 14 起数组在点前面能转成 `Span<T>` / `ReadOnlySpan<T>`（first-class span），`weights.Contains(0.5)` 选 `MemoryExtensions.Contains`；Nyxel 还没有这种转换，选 `Enumerable.Contains`，同 C# 13，结果一样。随 C# 定义的隐式转换一起做。

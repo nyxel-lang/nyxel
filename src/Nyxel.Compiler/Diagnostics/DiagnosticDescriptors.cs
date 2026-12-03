@@ -894,6 +894,15 @@ public static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor ExtensionTypeParameterMissing =
         Error("NYX2151", "There is no type '{0}'; to extend '{1}' for any '{0}', declare it after 'extension': 'extension<{0}> {1}' (ADR-0031).");
 
+    public static readonly DiagnosticDescriptor NoSuchInit =
+        Error("NYX2152", "'{0}' has no {1}{2}.");
+
+    public static readonly DiagnosticDescriptor NamedInitWithoutNew =
+        Error("NYX2153", "'{0}' is a named init; create a value with 'new {0}(...)'.");
+
+    public static readonly DiagnosticDescriptor InitCycle =
+        Error("NYX2154", "'{0}' ends up calling itself through 'init self' ({1}); one of these inits has to build the value without handing it to another.");
+
     private static DiagnosticDescriptor Error(string id, string messageFormat) =>
         new(id, DiagnosticSeverity.Error, messageFormat);
 }
