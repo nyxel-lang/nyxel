@@ -876,6 +876,24 @@ public static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor GenericEntryPoint =
         Error("NYX2145", "'Main' can't start the program in a generic type or with type parameters of its own; put it in a type that isn't generic.");
 
+    public static readonly DiagnosticDescriptor ExtensionMemberKind =
+        Error("NYX2146", "An extension adds functions and properties to a type whose values it doesn't hold; {0} can't be in one.");
+
+    public static readonly DiagnosticDescriptor VarSelfInExtension =
+        Error("NYX2147", "'var self' changes the struct the function is called on, and '{0}' {1}.");
+
+    public static readonly DiagnosticDescriptor DuplicateExtensionMember =
+        Error("NYX2148", "The extensions of {1} in this namespace already have a member named '{0}' ({2}); they share one set of names (ADR-0054), so give this one another name.");
+
+    public static readonly DiagnosticDescriptor ExtensionClassNameTaken =
+        Error("NYX2149", "'{0}' is the name of the C# class that holds {1} in this namespace; give the type another name.");
+
+    public static readonly DiagnosticDescriptor PublicExtensionOfHiddenType =
+        Error("NYX2150", "A 'public extension' is for other assemblies, which can't see '{0}'; make it 'public', or leave 'public' out of the extension.");
+
+    public static readonly DiagnosticDescriptor ExtensionTypeParameterMissing =
+        Error("NYX2151", "There is no type '{0}'; to extend '{1}' for any '{0}', declare it after 'extension': 'extension<{0}> {1}' (ADR-0031).");
+
     private static DiagnosticDescriptor Error(string id, string messageFormat) =>
         new(id, DiagnosticSeverity.Error, messageFormat);
 }

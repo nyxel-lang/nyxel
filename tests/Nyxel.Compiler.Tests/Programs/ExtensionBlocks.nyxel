@@ -1,0 +1,198 @@
+namespace Game
+
+import System
+import System.Collections.Generic
+import System.Numerics
+
+// Nyxel's own extension blocks (ADR-0014, ADR-0031, ADR-0032, ADR-0054).
+
+public extension Vector2 {
+    public func Flipped(self) -> Vector2 = new Vector2(self.Y, self.X)
+
+    public func Scaled(self, by: float = 2) -> Vector2 = new Vector2(self.X * by, self.Y * by)
+
+    public property Area: float {
+        get = self.X * self.Y
+    }
+
+    public static func Diagonal(size: float) -> Vector2 = new Vector2(size, size)
+
+    public func Described(self) -> string = $"({self.Left()} | {self.Y})"
+
+    // var self takes the struct by ref (ADR-0032): the change is the caller's.
+    public func Grow(var self, by: float) {
+        self.X += by
+        self.Y += by
+    }
+
+    // Private: only this block calls it.
+    func Left(self) -> float = self.X
+}
+
+extension<T> List<T> {
+    public func Map<U>(self, convert: func(T) -> U) -> List<U> {
+        let result = new List<U>(self.Count)
+        for item in self {
+            result.Add(convert(item))
+        }
+        return result
+    }
+
+    public property Last: T {
+        get = self[self.Count - 1]
+    }
+
+    public static func Of(first: T, second: T) -> List<T> {
+        let list = new List<T>()
+        list.Add(first)
+        list.Add(second)
+        return list
+    }
+}
+
+extension<T: IComparable<T>> T {
+    public func Clamp(self, lo: T, hi: T) -> T {
+        if self.CompareTo(lo) < 0 {
+            return lo
+        }
+        if self.CompareTo(hi) > 0 {
+            return hi
+        }
+        return self
+    }
+}
+
+// The value may be null: self is a string?, narrowed by the check.
+extension string? {
+    public func OrEmpty(self) -> string {
+        if self == null {
+            return "(none)"
+        }
+        return self
+    }
+}
+
+extension func(int) -> bool {
+    public func Not(self) -> func(int) -> bool = func(n) = not self(n)
+}
+
+extension array<int> {
+    public func Total(self) -> int {
+        var sum = 0
+        for n in self {
+            sum += n
+        }
+        return sum
+    }
+}
+
+public struct Counter {
+    public var Count: int = 0
+}
+
+extension Counter {
+    public func Bump(var self, by: int = 1) {
+        self.Count += by
+    }
+
+    public func Doubled(self) -> int = self.Count * 2
+}
+
+interface IDamageable {
+    func Damage(self, amount: int)
+    property Health: int { get }
+}
+
+class Slime : IDamageable {
+    var health: int = 10
+
+    public func Damage(self, amount: int) {
+        self.health -= amount
+    }
+
+    public property Health: int {
+        get = self.health
+    }
+}
+
+// An interface gets functions with bodies through an extension.
+extension IDamageable {
+    public func Kill(self) {
+        self.Damage(self.Health)
+    }
+
+    public property IsDead: bool {
+        get = self.Health <= 0
+    }
+}
+
+enum Element {
+    case Fire
+    case Ice
+}
+
+extension Element {
+    public func Opposite(self) -> Element = match self {
+        case Fire -> Element.Ice
+        case Ice -> Element.Fire
+    }
+}
+
+class ExtensionBlocks {
+    static func Main() {
+        let v = new Vector2(3, 4)
+        Console.WriteLine(v.Flipped())
+        Console.WriteLine(v.Scaled())
+        Console.WriteLine(v.Scaled(by = 0.5))
+        Console.WriteLine(v.Area)
+        Console.WriteLine(Vector2.Diagonal(2))
+        Console.WriteLine(v.Described())
+        let diagonal: func(float) -> Vector2 = Vector2.Diagonal
+        Console.WriteLine(diagonal(1))
+
+        let maybe: Vector2? = null
+        Console.WriteLine(maybe?.Area == null)
+        let some: Vector2? = v
+        Console.WriteLine(some?.Flipped())
+
+        let numbers = List<int>.Of(1, 2)
+        let texts = numbers.Map(func(n) = $"#{n}")
+        Console.WriteLine(string.Join(", ", texts))
+        Console.WriteLine(texts.Last)
+        Console.WriteLine(numbers.Map<double>(func(n) = n / 4.0).Last)
+
+        Console.WriteLine(15.Clamp(0, 10))
+        Console.WriteLine("b".Clamp("c", "d"))
+
+        let missing: string? = null
+        Console.WriteLine(missing.OrEmpty())
+        Console.WriteLine("here".OrEmpty())
+
+        let positive: func(int) -> bool = func(n) = n > 0
+        let notPositive = positive.Not()
+        Console.WriteLine($"{positive(3)} {notPositive(3)}")
+
+        let values = new array<int>(3)
+        values[0] = 4
+        values[2] = 5
+        Console.WriteLine(values.Total())
+
+        var counter = new Counter()
+        counter.Bump()
+        counter.Bump(by = 5)
+        Console.WriteLine($"{counter.Count} {counter.Doubled()}")
+        var point = new Vector2(1, 1)
+        point.Grow(by = 2)
+        let points = new array<Vector2>(2)
+        points[1].Grow(by = 7)
+        Console.WriteLine($"{point} {points[0]} {points[1]}")
+
+        let slime: IDamageable = new Slime()
+        slime.Damage(3)
+        Console.WriteLine($"{slime.Health} {slime.IsDead}")
+        slime.Kill()
+        Console.WriteLine($"{slime.Health} {slime.IsDead}")
+
+        Console.WriteLine(Element.Fire.Opposite())
+    }
+}

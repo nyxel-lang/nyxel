@@ -20,6 +20,9 @@ internal sealed class BinderContext(SymbolTable table, DiagnosticBag diagnostics
     /// <summary>The scope of each file, filled in by the import pass.</summary>
     public Dictionary<SyntaxTree, ImportScope> Scopes { get; } = new(ReferenceEqualityComparer.Instance);
 
+    /// <summary>Every <c>extension</c> block of the program, filled in by the declaration pass: for saying which <c>import</c> is missing.</summary>
+    public List<SourceNamedTypeSymbol> SourceExtensions { get; } = [];
+
     public ConstantEvaluator Constants => _constants ??= new ConstantEvaluator(this);
 
     public NamedTypeSymbol GetSpecialType(SpecialType type) => table.GetSpecialType(type);

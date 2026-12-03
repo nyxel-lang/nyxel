@@ -14,17 +14,25 @@ namespace Nyxel.Compiler.Binding;
 // the receiver its first argument, which is also how it is lowered: C# then has nothing to look up.
 internal sealed partial class MethodBinder
 {
-    /// <summary>The extension methods named <paramref name="name"/>, a layer at a time, innermost first; layers without one are left out.</summary>
+    /// <summary>
+    /// The extension methods named <paramref name="name"/>, a layer at a time, innermost first; layers without one are
+    /// left out. The functions of Nyxel's own extension blocks are among them, as the static methods C# makes of them;
+    /// a private one only in its own block (ADR-0014).
+    /// </summary>
     private IEnumerable<ImmutableArray<MethodSymbol>> ExtensionMethodLayers(string name) =>
         _scope.ExtensionLayers()
             .Select(layer => layer.SelectMany(ns => ns.ExtensionClasses).Distinct()
-                .SelectMany(c => c.GetMembers(name)).OfType<MethodSymbol>().Where(m => m.IsExtensionMethod).ToImmutableArray())
+                .SelectMany(c => c.GetMembers(name)).OfType<MethodSymbol>().Where(m => m.IsExtensionMethod)
+                .Concat(layer.SelectMany(ns => ns.SourceExtensions).SelectMany(e => e.GetExtensionMethods(name)).Where(m => IsAccessibleHere(m.Accessibility, m.ContainingType)))
+                .ToImmutableArray())
             .Where(methods => !methods.IsEmpty);
 
-    /// <summary>The properties and static functions of C# 14 extension blocks named <paramref name="name"/>, a layer at a time.</summary>
+    /// <summary>The properties and static functions of extension blocks named <paramref name="name"/>, a layer at a time: C# 14's and Nyxel's own.</summary>
     private IEnumerable<ImmutableArray<ExtensionBlockMember>> BlockMemberLayers(string name) =>
         _scope.ExtensionLayers()
-            .Select(layer => layer.SelectMany(ns => ns.ExtensionClasses).Distinct().SelectMany(c => c.GetBlockMembers(name)).ToImmutableArray())
+            .Select(layer => layer.SelectMany(ns => ns.ExtensionClasses).Distinct().SelectMany(c => c.GetBlockMembers(name))
+                .Concat(layer.SelectMany(ns => ns.SourceExtensions).SelectMany(e => e.GetBlockMembers(name)).Where(m => IsAccessibleHere(m.Member.Accessibility, m.Implementation.ContainingType)))
+                .ToImmutableArray())
             .Where(members => !members.IsEmpty);
 
     /// <summary>
@@ -227,7 +235,7 @@ internal sealed partial class MethodBinder
         {
             var methods = group.TypeArguments.IsEmpty
                 ? layer
-                : [.. layer.Where(m => m.NeedsTypeArguments && m.TypeParameters.Length == group.TypeArguments.Length).Select(m => m.Construct(group.TypeArguments))];
+                : [.. layer.Select(m => WithTypeArguments(m, group.TypeArguments, receiver.Type)).OfType<MethodSymbol>()];
             if (methods.IsEmpty)
             {
                 continue;
@@ -252,10 +260,38 @@ internal sealed partial class MethodBinder
         return Bad(syntax);
     }
 
+    /// <summary>
+    /// An extension method with the type arguments written after its name (<c>list.Map&lt;string&gt;(f)</c>). A Nyxel
+    /// extension's are its function's own: those of its block come from the value before the dot, as in C# 14
+    /// (ADR-0031). Null when it doesn't take them.
+    /// </summary>
+    private MethodSymbol? WithTypeArguments(MethodSymbol method, ImmutableArray<TypeSymbol> typeArguments, TypeSymbol receiverType)
+    {
+        if (!method.NeedsTypeArguments)
+        {
+            return null;
+        }
+        if (method is SourceExtensionMethodSymbol { BlockArity: > 0 } nyxel)
+        {
+            if (nyxel.TypeParameters.Length - nyxel.BlockArity != typeArguments.Length)
+            {
+                return null;
+            }
+            var blockParameters = nyxel.TypeParameters[..nyxel.BlockArity];
+            var receiver = nyxel.Parameters[0];
+            return ReceiverTypeArguments(blockParameters, receiver.Type, receiver.RefKind, receiverType) is { } blockArguments
+                ? method.Construct(blockArguments.AddRange(typeArguments))
+                : null;
+        }
+        return method.TypeParameters.Length == typeArguments.Length ? method.Construct(typeArguments) : null;
+    }
+
     /// <summary>C#'s <c>this ref</c> changes the struct it is called on, as a <c>var self</c> function does (ADR-0032, ADR-0051).</summary>
     private bool CheckRefReceiver(BoundCall call, BoundExpression receiver) =>
         call.Method.Parameters[0].RefKind != RefKind.Ref
-        || CheckCanChange(receiver, $"Calling '{call.Method.Name}', which takes the struct by 'ref' to change it,");
+        || CheckCanChange(receiver, call.Method.OriginalDefinition is SourceExtensionMethodSymbol
+            ? $"Calling '{call.Method.Name}', a 'var self' function,"
+            : $"Calling '{call.Method.Name}', which takes the struct by 'ref' to change it,");
 
     /// <summary>Why no extension method by the name applies to the call.</summary>
     private void ReportNoExtensionApplies(InvocationExpressionSyntax syntax, BoundMethodGroup group, List<MethodSymbol> candidates, ImmutableArray<PendingArgument> withReceiver)
@@ -361,6 +397,8 @@ internal sealed partial class MethodBinder
         var type = receiver.Type.NonNullable;
         var namespaces = _context.Table.NamespacesWithExtension(name)
             .Where(ns => !ns.IsGlobal && ns.ExtensionClasses.Any(Fits))
+            .Concat(_context.SourceExtensions.Where(e => e.ExtensionMemberNames.Contains(name) && SourceFits(e)).Select(e => e.ContainingNamespace))
+            .Where(ns => !ns.IsGlobal)
             .Select(ns => ns.FullName).Distinct().Order(StringComparer.Ordinal).ToList();
         if (namespaces.Count == 0)
         {
@@ -374,6 +412,13 @@ internal sealed partial class MethodBinder
             ? extensions.GetBlockMembers(name).Any(m => m.IsStatic && ReceiverTypeArguments(m.BlockTypeParameters, m.ExtendedType, RefKind.None, type) is not null)
             : extensions.GetMembers(name).OfType<MethodSymbol>().Any(m => m.IsExtensionMethod && ReceiverFits(m, type))
                 || FittingProperties(extensions.GetBlockMembers(name).Where(m => !m.IsStatic), type).Count > 0;
+
+        // A Nyxel extension's public member: a private one is only for its block, which is never elsewhere.
+        bool SourceFits(SourceNamedTypeSymbol extension) => onType
+            ? extension.GetBlockMembers(name).Any(m => m.IsStatic && m.Member.Accessibility == Accessibility.Public
+                && ReceiverTypeArguments(m.BlockTypeParameters, m.ExtendedType, RefKind.None, type) is not null)
+            : extension.GetExtensionMethods(name).Any(m => m.Accessibility == Accessibility.Public && ReceiverFits(m, type))
+                || FittingProperties(extension.GetBlockMembers(name).Where(m => !m.IsStatic && m.Member.Accessibility == Accessibility.Public), type).Count > 0;
     }
 
     /// <summary>A member a call can call: a function, or a field or property whose value is a function.</summary>

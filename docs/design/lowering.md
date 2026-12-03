@@ -111,6 +111,11 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
 - **扩展**（ADR-0014、ADR-0051）：Binder 把扩展调用绑成它本来的静态调用，接收者是第一个实参，降级照写：`list.Where(f)` 是 `global::System.Linq.Enumerable.Where<int>(list, ...)`。生成的 C# 不写 `using`，C# 不用再找一遍扩展，选中的就是 Binder 选的那个。
   - C# 的 `this ref` 扩展，接收者前面写 `ref`（`global::Lib.Ext.Bump(ref c)`）；`this in` 不写，C# 照样按引用传或者用临时变量。
   - C# 14 extension 块的函数用 C# 为它生成的静态方法（实例函数的那个本来就是扩展方法）；属性读写成访问器的静态方法，`global::Lib.Ext.get_Second<int>(list)`、`global::Lib.Ext.set_Stored(ref c, 3)`（`ExtensionPropertySymbol`）；静态成员同样，`global::Lib.Ext.Make<string>()`。同 Nyxel 的 enum 成员。
+- **Nyxel 自己声明的扩展**（ADR-0014、ADR-0031、ADR-0032、ADR-0054，`Lowerer.LowerExtension`）：
+  - 同一个命名空间里扩展同一个类型（不看类型实参）的块写进一个 `static class`，类名按 Nyxel 的写法：`Vector3Extensions`、`ListExtensions`、`IntExtensions`、`StringExtensions`（`T?` 同 `T`）、`ArrayExtensions`、`Array2dExtensions`、`FuncExtensions`，类型参数的是 `GenericExtensions`（`Declarer.ExtensionClassName`）。所有块写在一个声明里，不用 `partial`。类在命名空间里的类型后面；类名是某个 Nyxel enum 放函数的类时，块写进那个类里，跟在 enum 自己的成员后面。
+  - 有 `public extension` 的块时类是 `public`，否则 `internal`。成员的 `public` 只在 `public extension` 里是 C# 的 `public`，别的块里是 `internal`（ADR-0054 决策 1，`CSharpAccessibility`）；私有的是 `private`。
+  - 一个 Nyxel 块最多写成三个 C# 块，类型参数和 `where` 子句一样：`extension<T>(global::...List<T> self) where T : ...` 放有 `self` 的函数和实例属性，`extension<T>(ref ... self)` 放 `var self` 的函数（ADR-0032），`extension<T>(...)` 放静态成员。接收者叫 `self`（`_self`），Nyxel 的名字不会是它。收窄过的 `self` 同参数写强制转换。不写 `readonly`：接收者是参数，Binder 已经不让 `self` 函数改它。
+  - 调用同 C# 14 的块：写成 C# 生成的静态方法，`global::Game.Vector3Extensions.Flat(v)`、`global::Game.ListExtensions.Map<int, string>(numbers, ...)`、`global::Game.CounterExtensions.Bump(ref c, by: 3)`，属性 `global::Game.ListExtensions.get_Last<string>(texts)`。块里调用同一个块的成员也是这样。
 - **继承和接口**（ADR-0008、ADR-0013、ADR-0052）：
   - 类型的头一行：`abstract` / `sealed` 照写，冒号后面先写基类（是 `object` 时不写），再写接口：`internal abstract class Enemy : global::IDescribable, global::System.IComparable<global::Enemy>`。struct 只写接口；`struct enum` 写在 `IUnion` 后面，`class enum` 写在 `closed record class` 后面。接口是 C# 的 `interface`。
   - 成员的修饰符照写，顺序是可见性、`static`、`abstract` / `virtual` / `sealed`、`override`。abstract 的函数一行，映射到函数名，以 `;` 结束；abstract 的属性是 `{ get; set; }`，映射到声明开头到类型。接口的成员不写修饰符：`string Describe();`、`string Name { get; }`。

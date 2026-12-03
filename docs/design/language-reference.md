@@ -535,7 +535,7 @@ self.Position = Smooth.Damp(self.Position, target, ref self.velocity, 0.3)
 - 按 .NET 的可空标注收窄：`TryGetValue` 返回 `true` 的分支里，`out` 出来的值非空。
 - 自己的函数只在 `override` 或实现接口、.NET 签名要求时才能声明：`data: out SaveData`、`velocity: ref Vector3`、`value: in Matrix4x4`。`out` 参数每条返回路径都要赋值；`ref` / `out` 参数可以赋值（普通参数不行）。自己的 API 表达“可能没有”用 `T?`。
 
-## 扩展（ADR-0014、ADR-0031、ADR-0032）
+## 扩展（ADR-0014、ADR-0031、ADR-0032、ADR-0054）
 
 ```nyxel
 namespace Game.Util
@@ -560,10 +560,25 @@ let ground = self.Position.Flat()
 let dir = Vector3.FromAngle(radians = 0.5)
 ```
 
-- `extension 类型 { }` 写在文件顶层，给不是自己定义的类型（引擎、.NET）加方法和属性。块里的写法和类里一样：有 `self` 是实例方法，`static func` 是静态函数；`static property` 是静态扩展属性。不能有字段和 `init`，暂时也不能有索引器（ADR-0029：C# 14 的 extension 块还不支持）。可以写运算符，不能写转换（ADR-0030：C# 14 不支持）。
-- 可见性同类成员：默认私有（只在这个块里可见），`public` 才能在块外用。使用方 `import` 扩展所在的命名空间后可见。类型本身的成员优先于扩展。
+- `extension 类型 { }` 写在文件顶层，给类型加方法和属性，主要用于不是自己定义的类型（引擎、.NET）。块里的写法和类里一样：有 `self` 是实例方法，`static func` 是静态函数；`static property` 是静态扩展属性。不能有字段和 `init`，暂时也不能有索引器（ADR-0029：C# 14 的 extension 块还不支持）。可以写运算符，不能写转换（ADR-0030：C# 14 不支持）。
+- 可见性同类（ADR-0054）：块默认只在本程序集可见，给别的程序集用写 `public extension`（扩展的类型也要是 `public` 的）；块上只能写 `public`。块里的成员默认私有（只在这个块里可见），`public` 在块看得见的地方都能用；没有 `protected`。使用方 `import` 扩展所在的命名空间后可见。
 - 扩展只能访问类型的公开成员。
-- C# 那边：C# 14 的 `extension` 块，放在 `static partial class Vector3Extensions` 里。
+- 名字（ADR-0054）：
+  - 同一个命名空间里，扩展同一个类型的所有块合起来像一个类型的成员，名字不能重复：函数、属性，静态的、实例的，私有的、`public` 的都算。“同一个类型”不看类型实参（`List<int>` 和 `List<T>` 是同一个 List），`T?` 和 `T` 算一个；所有数组、所有元组、所有函数类型、所有类型参数各算一个。
+  - 不能和被扩展类型看得见的成员同名（`public` 的，含继承来的和 `object` 的；类型参数看约束），同子类和基类（ADR-0052）。所以类型自己的成员和扩展不会抢同一个名字。
+  ```nyxel
+  extension List<int> {
+      public func Add(self, a: int, b: int) { ... }   // 错误：List<int> 已经有 Add
+  }
+  ```
+- 什么类型都能扩展（ADR-0054）：自己声明的类型、接口、`T?`、数组、元组、函数类型、类型参数。`self` 的类型就是写的类型，扩展 `T?` 时 `self` 可能是 null，用之前要检查。
+  ```nyxel
+  extension string? {
+      public func OrEmpty(self) -> string = self ?? ""
+  }
+  let text = name.OrEmpty()        // name: string?，不用先检查
+  ```
+- C# 那边：C# 14 的 `extension` 块，放在静态类 `Vector3Extensions` 里（类名按 Nyxel 的写法：`ListExtensions`、`IntExtensions`、`ArrayExtensions`，类型参数的是 `GenericExtensions`，见 lowering.md）。名字后面写的类型实参只是函数自己的：`list.Map<string>(f)`，块的 `T` 由 `list` 推出。
 - 泛型扩展（ADR-0031）：类型参数写在 `extension` 后面，后面的类型再用它；约束照旧写在 `<>` 里。
   ```nyxel
   extension<T> List<T> {
@@ -614,7 +629,7 @@ let n = name.Count()            // 错误：Count 的 source 不能是 null，�
 ```
 
 - 扩展方法（C# 第一个参数带 `this` 的静态方法）和 C# 14 extension 块里的成员，`import` 了所在的命名空间后写在值后面调用：`list.Where(f)` 就是 `Enumerable.Where(list, f)`，点前面的值（接收者）是第一个实参。静态扩展成员写在类型名后面（`Vector3.FromAngle(...)`），扩展属性同属性。
-- 类型自己的成员优先，同 C#：调用时先找自己能调用的成员（函数，或函数类型的字段、属性），有适用的就用它；没有适用的，或者同名的只是普通的字段、属性，才找扩展。不调用时，自己有这个名字的成员就用它。
+- 类型自己的成员优先，同 C#：调用时先找自己能调用的成员（函数，或函数类型的字段、属性），有适用的就用它；没有适用的，或者同名的只是普通的字段、属性，才找扩展。不调用时，自己有这个名字的成员就用它。Nyxel 声明的扩展不会和类型自己的成员同名（ADR-0054），这条只对 .NET 的扩展有区别。
 - 扩展按层找，同查类型（ADR-0033）：文件所在的命名空间，往外一层层到全局，最后是 `import` 的命名空间（几个 `import` 算一层）。哪层先有适用的就用哪层，同一层里按重载决议选。`under` 起了别名的命名空间里的扩展看不见。
 - 接收者转换成第一个参数时只经过同一类型、引用转换、装箱，同 C#：`long` 的值调不了第一个参数是 `int` 的扩展。点前面的字面量用默认类型，`2.Halve()`（`this float`）是编译错误，写 `(2 as float).Halve()`。
 - `T?` 的值能调用第一个参数接受 null 的扩展（写着 `T?`，或者在没有可空标注的程序集里，ADR-0009），不接受的先检查（NYX2057）。`T` 自己有这个名字的成员时照旧要先检查。

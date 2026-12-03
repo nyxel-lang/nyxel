@@ -29,6 +29,8 @@ public static class SymbolDisplay
         NullableTypeSymbol nullable => $"{FormatType(nullable.UnderlyingType)}?",
         NamedTypeSymbol named when Keyword(named.SpecialType) is { } keyword => keyword,
         NamedTypeSymbol function when SymbolTable.IsFunctionType(function) => FormatFunctionType(function),
+        // An extension block is shown as the C# class its members are in, whose static methods they are to callers.
+        SourceNamedTypeSymbol { IsExtension: true } extension => extension.Name,
         NamedTypeSymbol { Arity: > 0 } generic => $"{generic.Name}<{string.Join(", ", generic.TypeArguments.Select(FormatType))}>",
         _ => type.Name,
     };

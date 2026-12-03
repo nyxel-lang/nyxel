@@ -9,11 +9,15 @@ namespace Nyxel.Compiler.Binding;
 /// <summary>The program after the declaration passes: its types with their members, and the scope of each file.</summary>
 internal sealed class DeclaredProgram(
     ImmutableArray<SourceNamedTypeSymbol> types,
+    ImmutableArray<SourceNamedTypeSymbol> extensions,
     ImmutableDictionary<SyntaxTree, ImportScope> scopes,
     SourceMethodSymbol? entryPoint,
     IReadOnlyDictionary<Symbol, List<Symbol>> implementations)
 {
     public ImmutableArray<SourceNamedTypeSymbol> Types => types;
+
+    /// <summary>The <c>extension</c> blocks (ADR-0014, ADR-0054), declared as types but no types of their own.</summary>
+    public ImmutableArray<SourceNamedTypeSymbol> Extensions => extensions;
 
     /// <summary>The interface members each function and property implements (ADR-0052).</summary>
     public IReadOnlyDictionary<Symbol, List<Symbol>> Implementations => implementations;
@@ -30,6 +34,7 @@ internal sealed class DeclaredProgram(
 internal sealed partial class Declarer(BinderContext context)
 {
     private readonly List<SourceNamedTypeSymbol> _types = [];
+    private readonly List<SourceNamedTypeSymbol> _extensions = [];
 
     public DeclaredProgram Declare(ImmutableArray<SyntaxTree> trees, bool needsEntryPoint)
     {
@@ -42,7 +47,7 @@ internal sealed partial class Declarer(BinderContext context)
             scopes.Add(tree, scope);
             context.Scopes[tree] = scope;
         }
-        foreach (var type in _types)
+        foreach (var type in _types.Concat(_extensions))
         {
             DeclareConstraints(type.TypeParameters, scopes[type.SyntaxTree].ForMember(type, null), type.SyntaxTree, type.Accessibility == Accessibility.Public);
         }
@@ -50,13 +55,18 @@ internal sealed partial class Declarer(BinderContext context)
         {
             DeclareBaseType(type);
         }
+        foreach (var extension in _extensions)
+        {
+            DeclareExtendedType(extension, scopes[extension.SyntaxTree]);
+        }
         BreakInheritanceCycles();
         // The types written so far are checked against the constraints now that every type has its own.
         context.ConstraintsDeclared();
-        foreach (var type in _types)
+        foreach (var type in _types.Concat(_extensions))
         {
             DeclareMembers(type, scopes[type.SyntaxTree]);
         }
+        CheckExtensions();
         foreach (var type in _types.Where(t => t.TypeKind == TypeKind.Struct))
         {
             CheckStructLayout(type);
@@ -68,7 +78,7 @@ internal sealed partial class Declarer(BinderContext context)
         }
         CheckInheritance();
         var entryPoint = needsEntryPoint ? FindEntryPoint() : null;
-        return new DeclaredProgram([.. _types], scopes.ToImmutable(), entryPoint, _implementations);
+        return new DeclaredProgram([.. _types], [.. _extensions], scopes.ToImmutable(), entryPoint, _implementations);
     }
 
     private NamespaceSymbol DeclareNamespace(SyntaxTree tree)
@@ -105,6 +115,9 @@ internal sealed partial class Declarer(BinderContext context)
                     break;
                 case EnumDeclarationSyntax:
                     // An enum with data that says neither 'struct enum' nor 'class enum' was reported by the parser (NYX1235).
+                    break;
+                case ExtensionDeclarationSyntax extension:
+                    DeclareExtension(tree, ns, extension);
                     break;
                 default:
                     context.Report(DiagnosticDescriptors.NotSupportedYet, tree, DeclarationKeyword(member), Describe(member));
@@ -156,6 +169,7 @@ internal sealed partial class Declarer(BinderContext context)
         var overrideNames = new HashSet<string>();
         var hasInit = false;
         var isEnum = type.IsDeclaredEnum;
+        var isExtension = type.IsExtension;
         if (type.Syntax is EnumDeclarationSyntax enumeration)
         {
             // Without written values the cases count from 0 in order, missing names included, as in C#.
@@ -178,7 +192,11 @@ internal sealed partial class Declarer(BinderContext context)
             {
                 CheckNotProtected(tree, member.Modifiers);
             }
-            if (!isEnum)
+            if (isExtension)
+            {
+                CheckExtensionMemberModifiers(type, member);
+            }
+            else if (!isEnum)
             {
                 CheckMemberModifiers(type, member);
             }
@@ -186,6 +204,17 @@ internal sealed partial class Declarer(BinderContext context)
             {
                 case FieldDeclarationSyntax or InitDeclarationSyntax when isInterface:
                     context.Report(DiagnosticDescriptors.InterfaceMemberKind, tree, DeclarationKeyword(member), member is InitDeclarationSyntax ? "an init" : "a field");
+                    break;
+                case FieldDeclarationSyntax or InitDeclarationSyntax or EventDeclarationSyntax when isExtension:
+                    // A static let too: C#'s extension blocks hold no fields (CS9282), and the extended type's values
+                    // are held by the type (ADR-0014).
+                    context.Report(DiagnosticDescriptors.ExtensionMemberKind, tree, DeclarationKeyword(member),
+                        member switch { InitDeclarationSyntax => "an init", EventDeclarationSyntax => "an event", _ => "a field" });
+                    break;
+                case IndexerDeclarationSyntax when isExtension:
+                    // Reported by the parser (NYX1202): C# 14's extension blocks have no indexers.
+                    break;
+                case PropertyDeclarationSyntax property when isExtension && !property.Identifier.IsMissing && !CheckExtensionProperty(type, property):
                     break;
                 case PropertyDeclarationSyntax property when !property.Identifier.IsMissing:
                     if (isEnum && property.AccessorList.Accessors.FirstOrDefault(a => a.Kind == SyntaxKind.SetAccessorDeclaration) is { } setter)
@@ -212,7 +241,7 @@ internal sealed partial class Declarer(BinderContext context)
                 case FunctionDeclarationSyntax function when !function.Identifier.IsMissing:
                     // A .NET base type's virtual functions may be overloaded; each can be overridden (ADR-0011), and
                     // two overrides of the same one are reported with the overrides.
-                    var isOverride = function.Modifiers.Any(m => m.Kind == SyntaxKind.OverrideKeyword);
+                    var isOverride = function.Modifiers.Any(m => m.Kind == SyntaxKind.OverrideKeyword) && !isExtension;
                     if (isOverride ? CheckOverrideName(function.Identifier) : CheckName(function.Identifier))
                     {
                         type.AddMember(DeclareFunction(type, function, scope));
@@ -240,7 +269,7 @@ internal sealed partial class Declarer(BinderContext context)
             }
         }
 
-        if (!hasInit && !isEnum && !isInterface)
+        if (!hasInit && !isEnum && !isInterface && !isExtension)
         {
             // A class without an init gets a public one without parameters, if every field has a value (ADR-0013).
             type.AddMember(new SourceMethodSymbol(type, null, MethodSymbol.ConstructorName, MethodKind.Constructor, isStatic: false)
@@ -264,9 +293,10 @@ internal sealed partial class Declarer(BinderContext context)
             }
         }
 
+        // An extension's names are checked with those of the namespace's other extensions of its type (ADR-0054).
         bool CheckName(SyntaxToken identifier)
         {
-            if (names.Add(identifier.Text))
+            if (names.Add(identifier.Text) || isExtension)
             {
                 return true;
             }
@@ -300,7 +330,11 @@ internal sealed partial class Declarer(BinderContext context)
             HasVarSelf = self?.VarKeyword is not null,
         };
         // An enum's 'var self' was reported by the parser (NYX1208).
-        if (self?.VarKeyword is { } varKeyword && type.TypeKind == TypeKind.Class && !type.IsDeclaredEnum)
+        if (self?.VarKeyword is { } extensionVarKeyword && type.IsExtension)
+        {
+            CheckExtensionVarSelf(type, extensionVarKeyword);
+        }
+        else if (self?.VarKeyword is { } varKeyword && type.TypeKind == TypeKind.Class && !type.IsDeclaredEnum)
         {
             context.Report(DiagnosticDescriptors.VarSelfInClass, tree, varKeyword);
         }

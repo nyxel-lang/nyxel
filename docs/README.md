@@ -78,5 +78,6 @@
 | [0051](decisions/0051-extension-calls-receivers-literal-conversions.md) | 调用扩展：`T?` 的值能调第一个参数接受 null 的扩展；类型自己的函数都不适用才找扩展、按命名空间分层找，同 C#；接收者不做数值转换，点前面的字面量用默认类型；字面量第 1 步里有类型的实参可以经过引用转换和装箱（修订 ADR-0037） |
 | [0052](decisions/0052-override-signatures-same-names-interface-members.md) | 重写和接口：重写照抄基类的参数名和默认值；返回类型可以去掉最外层的 `?`，其余完全一样；子类不能和基类看得见的成员同名，`override` 除外；接口先不支持默认实现、静态成员、显式实现；接口函数写 `var self` 表示 struct 的实现可以改自己 |
 | [0053](decisions/0053-generics-equality-new-names-overrides.md) | 泛型：对 T 的值用 `==` 是 .NET 的 `Equals`（`EqualityComparer<T>.Default`），什么约束都能用；填给 `new()` 的类型要在 Nyxel 里能写 `new X()`，写了带参数 `init` 的 Nyxel struct 不行；静态成员写全 `Pool<T>.created`；类型参数不能和外层的同名；重写和实现泛型函数照抄类型参数的名字和约束 |
+| [0054](decisions/0054-extension-visibility-names-types.md) | 扩展块：块默认只在本程序集可见，给别的程序集用写 `public extension`；同一个命名空间里扩展同一个类型（不看类型实参）的块之间名字不能重复；不能和被扩展类型看得见的成员同名；什么类型都能扩展（`T?`、数组、函数类型、类型参数、自己的类型） |
 
 新建决策：`./tools/new-adr.ps1 <slug>`。

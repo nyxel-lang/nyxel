@@ -33,6 +33,8 @@ internal sealed partial class MethodBinder
     {
         BoundLocalAccess local => (local.Local, local.Local.Type),
         BoundParameterAccess parameter => (parameter.Parameter, parameter.Parameter.Type),
+        // An extension's self is its first parameter; the block stands for it in the flow state.
+        BoundSelf { Extension: { } extension } => (extension, extension.SelfType),
         _ => null,
     };
 

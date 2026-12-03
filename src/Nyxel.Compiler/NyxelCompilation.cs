@@ -121,7 +121,8 @@ public sealed class NyxelCompilation
             var bodies = new Dictionary<SourceMethodSymbol, BoundBlock>(ReferenceEqualityComparer.Instance);
             var initializers = new Dictionary<Symbol, BoundExpression>(ReferenceEqualityComparer.Instance);
             var defaultValues = new Dictionary<ParameterSymbol, BoundExpression>(ReferenceEqualityComparer.Instance);
-            foreach (var type in declared.Types)
+            // An extension block's functions and properties are bound as a type's, with self of the extended type.
+            foreach (var type in declared.Types.Concat(declared.Extensions))
             {
                 var scope = declared.Scopes[type.SyntaxTree];
                 // Initial values that constants needed are bound already (ADR-0038); the rest are bound now.
@@ -205,6 +206,9 @@ internal sealed class BoundProgram(
     ImmutableArray<Diagnostic> diagnostics)
 {
     public ImmutableArray<SourceNamedTypeSymbol> Types => declared.Types;
+
+    /// <summary>The <c>extension</c> blocks (ADR-0014, ADR-0054).</summary>
+    public ImmutableArray<SourceNamedTypeSymbol> Extensions => declared.Extensions;
 
     public SourceMethodSymbol? EntryPoint => declared.EntryPoint;
 

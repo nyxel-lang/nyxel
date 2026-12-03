@@ -14,6 +14,7 @@ public sealed class NamespaceSymbol : Symbol
     private readonly Dictionary<string, NamespaceSymbol?> _namespaces = [];
     private readonly Dictionary<string, ImmutableArray<NamedTypeSymbol>> _metadataTypes = [];
     private readonly List<NamedTypeSymbol> _sourceTypes = [];
+    private readonly List<SourceNamedTypeSymbol> _sourceExtensions = [];
     private ImmutableArray<MetadataNamedTypeSymbol> _extensionClasses;
 
     internal NamespaceSymbol(SymbolTable table, NamespaceSymbol? containingNamespace, string name, CodeAnalysis.INamespaceSymbol? metadata)
@@ -83,6 +84,9 @@ public sealed class NamespaceSymbol : Symbol
         }
     }
 
+    /// <summary>The <c>extension</c> blocks declared in Nyxel in this namespace (ADR-0014, ADR-0054).</summary>
+    internal IReadOnlyList<SourceNamedTypeSymbol> SourceExtensions => _sourceExtensions;
+
     internal NamespaceSymbol GetOrAddNamespace(string name)
     {
         if (GetNamespace(name) is { } existing)
@@ -95,4 +99,6 @@ public sealed class NamespaceSymbol : Symbol
     }
 
     internal void AddType(NamedTypeSymbol type) => _sourceTypes.Add(type);
+
+    internal void AddExtension(SourceNamedTypeSymbol extension) => _sourceExtensions.Add(extension);
 }

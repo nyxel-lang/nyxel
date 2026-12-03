@@ -34,7 +34,7 @@
 三类快照，有意改变后都用 `NYXEL_UPDATE_SNAPSHOTS=1` 重新生成，看 diff 再提交。
 
 - **语法树**：tests/Nyxel.Compiler.Tests/Syntax/Snapshots，samples/ 里每个文件的语法树（`<目录>.<文件>.nyxel.tree`）。
-- **降级出的 C#**：tests/Nyxel.Compiler.Tests/Programs/。每个程序 `X.nyxel` 配期望的输出 `X.out` 和降级出的 C# `X.g.cs`。新加程序时 `.out` 手写，`.g.cs` 由更新快照生成。`#line` 里本机的绝对路径换成了文件名；这个目录不参与测试项目的编译。
+- **降级出的 C#**：tests/Nyxel.Compiler.Tests/Programs/。每个程序 `X.nyxel` 配期望的输出 `X.out` 和降级出的 C# `X.g.cs`。新加程序时 `.out` 手写（或者用 `nyxel run` 重定向出来，核对每一行，再用 `sed -i 's/\r$//'` 转成 LF：Windows 上输出是 CRLF），`.g.cs` 由更新快照生成。`#line` 里本机的绝对路径换成了文件名；这个目录不参与测试项目的编译。
 - 这两类一起重新生成：`NYXEL_UPDATE_SNAPSHOTS=1 "/c/Program Files/dotnet/dotnet.exe" test tests/Nyxel.Compiler.Tests`。
 - **高亮**：tools/vscode-nyxel/test/snapshots。VSCode 自己的 TextMate 引擎（vscode-textmate、vscode-oniguruma）给 samples/ 和 tools/vscode-nyxel/test/cases/ 里的每个文件分词，记下每个记号的作用域。改了语法文件或样例后：`(cd tools/vscode-nyxel && NYXEL_UPDATE_SNAPSHOTS=1 npm test)`，第一次先 `npm ci`。样例覆盖不到的写法加进 test/cases/Literals.nyxel。
 

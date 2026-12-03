@@ -485,16 +485,18 @@ internal sealed class SubstitutedParameterSymbol(ParameterSymbol original, Symbo
 /// A property of a C# 14 extension block (ADR-0014, ADR-0051): <c>list.Second</c>, or <c>Vector3.Up2</c> for a static
 /// one. C# implements its accessors as static methods of the class around the block, <c>get_Second(list)</c>; this
 /// symbol holds them, with the block's type arguments in place once they are known from the value or type before the
-/// dot (<see cref="Construct"/>). The type of the property comes from them.
+/// dot (<see cref="Construct"/>). The type of the property comes from them. A property of a Nyxel extension block
+/// (ADR-0054) is one too, its accessors <see cref="SourceExtensionMethodSymbol"/>s and its visibility its own.
 /// </summary>
-internal sealed class ExtensionPropertySymbol(string name, bool isStatic, MethodSymbol? getter, MethodSymbol? setter, Accessibility setterAccessibility) : PropertySymbol
+internal sealed class ExtensionPropertySymbol(string name, bool isStatic, MethodSymbol? getter, MethodSymbol? setter, Accessibility setterAccessibility,
+    Accessibility accessibility = Accessibility.Public) : PropertySymbol
 {
     public override string Name => name;
 
-    /// <summary>The static class the block is in, whose methods the accessors are.</summary>
+    /// <summary>The static class the block is in, whose methods the accessors are; for a Nyxel block, the block.</summary>
     public override NamedTypeSymbol ContainingType => (getter ?? setter)!.ContainingType;
 
-    public override Accessibility Accessibility => Accessibility.Public;
+    public override Accessibility Accessibility => accessibility;
 
     public override TypeSymbol Type => getter?.ReturnType ?? setter!.Parameters[^1].Type;
 
@@ -502,7 +504,10 @@ internal sealed class ExtensionPropertySymbol(string name, bool isStatic, Method
 
     public override bool HasGetter => getter is not null;
 
-    public override bool HasSetter => setter is not null && setterAccessibility == Accessibility.Public;
+    /// <summary>A C# setter only when public; a Nyxel one may be private to its block (<c>private set</c>), which is checked where it is set.</summary>
+    public override bool HasSetter => setter is not null && (setterAccessibility == Accessibility.Public || setter.OriginalDefinition is SourceExtensionMethodSymbol);
+
+    public override Accessibility GetterAccessibility => getter?.Accessibility ?? accessibility;
 
     public override Accessibility SetterAccessibility => setterAccessibility;
 
@@ -517,5 +522,5 @@ internal sealed class ExtensionPropertySymbol(string name, bool isStatic, Method
 
     /// <summary>The property with the block's type arguments in place in its accessors.</summary>
     public ExtensionPropertySymbol Construct(ImmutableArray<TypeSymbol> typeArguments) =>
-        typeArguments.IsEmpty ? this : new(name, isStatic, getter?.Construct(typeArguments), setter?.Construct(typeArguments), setterAccessibility);
+        typeArguments.IsEmpty ? this : new(name, isStatic, getter?.Construct(typeArguments), setter?.Construct(typeArguments), setterAccessibility, accessibility);
 }

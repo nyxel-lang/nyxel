@@ -200,8 +200,8 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - `Symbols/`：`Symbol` 和各种类型、成员；`SymbolTable` 包装 Roslyn 读出的元数据，管数组类型；源码符号在 `SourceSymbols.cs`；`SymbolDisplay` 用 Nyxel 的写法显示名字。
 - `Binding/`：`Declarer`（第 1 到 4 遍）、`ImportScope`、`MethodBinder`（第 5 遍，按语句、表达式、调用分文件）、`Conversions`、`FlowAnalysis`、绑定树的节点和打印。
 - `NyxelCompilation`：`Create`、`GetDiagnostics`、`EmitCSharp`、`Emit`。
-- 语义诊断 NYX2001 到 NYX2145（diagnostics.md“语义”）。
-- 测试：`BinderTests`、`SemanticErrorTests`、`NullSafetyTests`、`PropertyAndStructTests`、`EnumAndConstantTests`、`DataEnumTests`、`MatchTests`、`LambdaTests`、`GenericTests`、`OverloadResolutionTests`（30 个调用和 Roslyn 对照，`LambdaTests` 另有 16 个带 lambda 的，`GenericTests` 另有 48 个调用泛型函数的，`ExtensionTests` 另有 30 个调用扩展的，比较选中的函数和类型实参）、`InheritanceTests`、`GenericDeclarationTests`、`ProgramTests`。
+- 语义诊断 NYX2001 到 NYX2151（diagnostics.md“语义”）。
+- 测试：`BinderTests`、`SemanticErrorTests`、`NullSafetyTests`、`PropertyAndStructTests`、`EnumAndConstantTests`、`DataEnumTests`、`MatchTests`、`LambdaTests`、`GenericTests`、`OverloadResolutionTests`（30 个调用和 Roslyn 对照，`LambdaTests` 另有 16 个带 lambda 的，`GenericTests` 另有 48 个调用泛型函数的，`ExtensionTests` 另有 30 个调用扩展的，比较选中的函数和类型实参）、`InheritanceTests`、`GenericDeclarationTests`、`ExtensionDeclarationTests`、`ProgramTests`。
 
 ### 空值和收窄（2026-11-06）
 
@@ -337,7 +337,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 
 ### 扩展（2026-11-15，ADR-0014、ADR-0051）
 
-调用 .NET 的扩展：C# 的扩展方法（第一个参数带 `this` 的静态方法），和 C# 14 extension 块的成员。Nyxel 自己声明扩展还没做（NYX2001）。代码在 `MethodBinder.Extensions.cs`。
+调用 .NET 的扩展：C# 的扩展方法（第一个参数带 `this` 的静态方法），和 C# 14 extension 块的成员。Nyxel 自己声明的扩展走同一套，见“Nyxel 自己声明的扩展”。代码在 `MethodBinder.Extensions.cs`。
 
 - **读元数据**：`MethodSymbol.IsExtensionMethod` 读 Roslyn 的同名属性。extension 块是静态类里的嵌套类型（Roslyn 的 `IsExtension`），不当作类型（`SymbolTable.GetMember` 跳过）。块的实例函数，C# 在类上生成一个扩展方法实现它，就当作扩展方法；属性和静态函数由 `MetadataNamedTypeSymbol.GetBlockMembers` 给出（`ExtensionBlockMember`），带着块扩展的类型，写在实现它的静态方法的类型参数里（块的类型参数在前）。Roslyn 的 `AssociatedExtensionImplementation` 给的是用块的类型参数构造过的方法，要取它的 `OriginalDefinition`。属性是 `ExtensionPropertySymbol`，访问器是 C# 生成的静态方法 `get_X(接收者)`，这些方法不当作类的成员（`IsUsable`），同普通属性的访问器。
 - **在哪找**：`ImportScope.ExtensionLayers` 一层层给出命名空间：文件所在的命名空间往外到全局，最后是 `import` 的（算一层，`under` 的别名不算）。每层取 `NamespaceSymbol.ExtensionClasses`（C# 标了可能有扩展方法、或者有 extension 块的公开静态类，`SymbolTable.IsExtensionClass`）。
@@ -395,6 +395,23 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - **降级**见 lowering.md“Nyxel 自己声明的泛型”。
 - 测试：`GenericDeclarationTests`（声明、写出的类型、重写和实现、函数体）；新程序 Programs/GenericTypes.nyxel。
 
+### Nyxel 自己声明的扩展（2026-12-01，ADR-0014、ADR-0031、ADR-0032、ADR-0054）
+
+`extension` 块。代码在 `Declarer.Extensions.cs`、`Symbols/ExtensionSymbols.cs`，调用复用“扩展”一节的 `MethodBinder.Extensions.cs`。
+
+- **块当作类型声明**：块是一个 `SourceNamedTypeSymbol`（`IsExtension`，语法是 `ExtensionDeclarationSyntax`），不进命名空间的类型表（Nyxel 里没有名字），记在 `NamespaceSymbol.SourceExtensions` 和 `DeclaredProgram.Extensions` 里。这样成员的声明（`DeclareMembers`、`DeclareFunction`、`DeclareProperty`）、函数体的绑定（`MethodBinder`）、降级（`LowerMethod`、`LowerProperty`）都照类型的走，只在几处看 `IsExtension`：
+  - 第 1 遍声明块和类型参数；块上只能写 `public`（NYX2117）。
+  - 第 3 遍和类型的约束一起绑定块的约束，再绑定 `extension` 后面的类型（`ExtendedType`，`self` 的类型，`SelfType`）。没写 `<T>`、类型里又有像类型参数的名字（`T`、`TKey`）而且找不到时报 NYX2151，给出 `extension<T> List<T>` 的写法（ADR-0031 后果）。`public extension` 的类型（含类型实参）要 `public`（NYX2150，`IsVisibleEverywhere`）。由类型定出 C# 的类名（`ExtensionClassName`），也是块的 `Name`。
+  - 第 4 遍：字段、`init`、事件、存值的属性报 NYX2146；`protected` 和继承相关的修饰符报 NYX2117；`var self` 要被扩展的类型是值类型（`IsValueType`，含 `T: struct`、`int?`、enum），否则 NYX2147；struct（或可能是 struct 的 T）的实例属性带 `set` 报 NYX2001。不加自动的 `init`；名字在块里不查，交给下一步。
+- **名字**（`CheckExtensions`，第 4 遍之后）：按（命名空间，C# 类名）分组，也就是 ADR-0054 决策 2 的“同一个类型”。组里按声明顺序走所有块的函数和属性：同名报 NYX2148（另一个在别的文件时消息写文件名）；和被扩展类型看得见的成员同名报 NYX2125（`MemberOfExtended`：类型、基类型、接口、接口的 `object`、值类型 `T?` 的 `Nullable<T>`，`public` 的、不是嵌套类型的）；类名是某个 Nyxel enum 放函数的那个类时，和这个 enum 的成员同名（私有的也算，C# 那边撞名）也报 NYX2125。Nyxel 的类型和这些类同名报 NYX2149，enum 的类也查。
+- **调用方看到的成员**：每个通过检查的成员，按 C# 为它生成的静态方法再建一个符号（`SourceExtensionMethodSymbol`）：名字同函数（访问器是 `get_X` / `set_X`），`ContainingType` 是块，类型参数是块的加函数自己的，有 `self` 的第一个参数是接收者（`ExtensionReceiverParameterSymbol`，`var self` 是 `ref`）。实例函数就是扩展方法（`IsExtensionMethod`），属性和静态函数是 `ExtensionBlockMember`（属性是 `ExtensionPropertySymbol`，可见性取 Nyxel 声明的）。这正是读元数据时 C# 14 块的样子，所以按层找、重载决议、推断、接收者的转换、`?.`、`ref` 接收者的检查、降级全都照旧。
+  - `ExtensionMethodLayers` / `BlockMemberLayers` 每层再加上命名空间里 Nyxel 的块的成员，看不见的（别的块的私有成员，`IsAccessibleHere` 看块）不算。
+  - 名字后面写出的类型实参（`list.Map<string>(f)`）只是函数自己的，块的由接收者推出（`WithTypeArguments`），同 C# 14；连块的一起写报 NYX2113。
+  - `ref` 接收者的诊断说“`var self` 函数”（`CheckRefReceiver`）。找不到成员时，别的命名空间里有接得住这个值的 `public` 成员就报 NYX2115，给出 `import`（`BinderContext.SourceExtensions`）。
+- **函数体**：`self` 绑成 `BoundSelf`，类型是被扩展的类型，带着块（`Extension`）：流状态里块代表 `self`，`if self == null { return }` 之后收窄，同参数（`Narrowable`）。`self` 函数和 `get` 的 `IsReadOnly` 在块里也成立，所以 struct 的 `self` 不能改（NYX2081）；`var self` 的 `self` 是 `ref`，不能进 lambda（NYX2108，C# 的 CS1628），只写 `self` 的可以（C# 那边是按值传的参数）。块不是被扩展的类型，所以私有、`protected` 成员照常报 NYX2044（ADR-0014“只能访问公开成员”）。不带接收者写了块的成员时，NYX2003 给出 `self.F` 或 `Vector3.F`。
+- **降级**见 lowering.md“Nyxel 自己声明的扩展”。
+- 测试：`ExtensionDeclarationTests`（块和成员的声明、名字、函数体、调用，另有一个测试把 `public extension` 编成程序集、让 C# 代码调用）；新程序 Programs/ExtensionBlocks.nyxel。
+
 ## 已知限制
 
 和设计不同、或者还没做到的，随实现逐条消失：
@@ -410,6 +427,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - 比较和区间之间的覆盖关系不算（`case < 10` 之后的 `case 5` 不报到不了），见上面“覆盖”。
 - 元数据的类型只看 public 的；嵌套类型、事件、`params` 的展开形式还不支持。
 - 扩展：
+  - Nyxel 自己的扩展：struct（或可能是 struct 的 T）的扩展属性带 `set` 报 NYX2001（ADR-0054 后果）；扩展里的运算符随运算符一步做；别的块的私有成员按找不到报 NYX2007，不说是私有的；查和被扩展类型同名时看不到 .NET 类型的事件（读元数据时还不读事件）。
   - C# 14 起数组在点前面能转成 `Span<T>` / `ReadOnlySpan<T>`（first-class span），`weights.Contains(0.5)` 选 `MemoryExtensions.Contains`；Nyxel 还没有这种转换，选 `Enumerable.Contains`，同 C# 13，结果一样。随 C# 定义的隐式转换一起做。
   - 扩展函数当值（`let f: func() -> bool = list.Any`，C# 对引用类型的接收者可以）报 NYX2001。
   - C# 14 extension 块：实例函数按 C# 实现它的扩展方法处理，块的类型参数和函数自己的一起推断（C# 14 先由接收者推块的），只在少见的情况下不同；写出类型实参时要连块的一起写（`list.Map<int, string>(f)`，C# 只写函数自己的），只写函数自己的报 NYX2113。泛型块里的泛型静态函数报 NYX2001。块里的运算符、索引器不读。
@@ -419,7 +437,6 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
   - 类型参数的静态成员（C# 11 的静态抽象成员，`T.Zero`）报 NYX2001，随接口的静态成员一起做（ADR-0052 决策 4）。
   - 接口的实现在泛型基类里时（`class B : A<int>`，`A<T>` 里的函数实现了 `B` 的接口），按 .NET 基类的函数只查可见性和参数类型，不查照抄的写法和默认值。
   - 检查过的 T 的值赋给别的变量后，那个变量不算检查过，要再查一次。
-  - Nyxel 的泛型扩展（`extension<T> List<T>`）是下一步，现在报 NYX2001。
 - 泛型推断：lambda 传给类型就是类型参数的参数（`M<T>(x: T)`，不是函数类型）时，C# 10 起用 lambda 自己的类型推断，这里推不出（NYX2111）。固定时的隐式转换还不含 C# 定义的隐式转换（随它们一起做）。元组字面量的推断随元组做。
 - `unmanaged` 约束对 .NET 的泛型 struct（`KeyValuePair<int, int>`）只看类型实参是不是 unmanaged，不看它的字段。
 - `async` lambda、`async func(...)` 类型、带 `ref` / `out` 参数的函数类型、lambda 参数上的 `ref` 和默认值报 NYX2001。enum 的函数、struct 的 `var self` 函数当值也报 NYX2001。

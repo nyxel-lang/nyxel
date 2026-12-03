@@ -46,11 +46,16 @@ internal sealed partial class MethodBinder
                     Report(DiagnosticDescriptors.SelfNotAvailable, self);
                     return Bad(self);
                 }
-                if (_function.IsLambda && _containingType.TypeKind == TypeKind.Struct)
+                if (_function.IsLambda && (_containingType.TypeKind == TypeKind.Struct || _method is { ContainingType.IsExtension: true, HasVarSelf: true }))
                 {
-                    // As in C# (CS1673): the lambda may outlive the call, and the struct it was called on.
+                    // As in C# (CS1673, and CS1628 for the 'ref' receiver of a 'var self' extension): the lambda may
+                    // outlive the call, and the struct it was called on.
                     Report(DiagnosticDescriptors.SelfInStructLambda, self);
                     return Bad(self);
+                }
+                if (_containingType.IsExtension)
+                {
+                    return new BoundSelf(self, TypeAtThisPoint(_containingType, _containingType.SelfType), _containingType);
                 }
                 return new BoundSelf(self, _containingType);
             case ParenthesizedExpressionSyntax parenthesized:
@@ -443,8 +448,10 @@ internal sealed partial class MethodBinder
         }
         if (LookupMembers(_containingType, name).FirstOrDefault() is { } member)
         {
-            var receiver = IsStatic(member) ? SymbolDisplay.FormatType(_containingType) : "self";
-            Report(DiagnosticDescriptors.MemberNeedsReceiver, syntax, name, _containingType.Name, receiver);
+            // An extension's static members are written after the type it extends: Vector3.FromAngle (ADR-0014).
+            var owner = _containingType.IsExtension ? SymbolDisplay.FormatType(_containingType.SelfType) : _containingType.Name;
+            var receiver = !IsStatic(member) ? "self" : _containingType.IsExtension ? owner : SymbolDisplay.FormatType(_containingType);
+            Report(DiagnosticDescriptors.MemberNeedsReceiver, syntax, name, owner, receiver);
             return Bad(syntax);
         }
         // Pool where only Pool<T> exists: inside it, its static members are Pool<T>'s (ADR-0053).

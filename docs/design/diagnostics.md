@@ -306,7 +306,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2114` | 看得见的同名扩展都不是给点前面这个值的类型的（ADR-0051，同 C# 的 CS1929）：接收者只原样、当基类或接口、装箱传进去，不转成别的数值类型，也不包装成 `T?`；要 `as` 才转得过去时，消息给出写法 | `let n: long = 5` 后 `n.Twice()`（`Twice(this int)`）：写 `(n as int).Twice()` |
 | `NYX2115` | 类型没有这个成员，没导入的命名空间里有接得住这个值的同名扩展（ADR-0051）；消息给出该加的 `import` | 没写 `import System.Linq` 就用 `list.Where(...)` |
 | `NYX2116` | 有给这个类型的同名扩展，但没有一个接受这些实参（同 NYX2013，消息里点前面的值单独说） | `list.Where(5)` |
-| `NYX2117` | 修饰符不能用在这里，消息说明原因（同 C# 的 CS0106、CS0112、CS0113、CS0238、CS0418、CS0549）：`abstract` / `sealed` 只给 class；继承相关的修饰符只给函数和属性，不给 `static` 的、不给 struct 的（`override` 除外）；`sealed` 要和 `override` 一起；接口成员不写可见性和继承相关的修饰符（ADR-0052） | `abstract struct S`、`public sealed func F(self)`、接口里的 `public func F(self)` |
+| `NYX2117` | 修饰符不能用在这里，消息说明原因（同 C# 的 CS0106、CS0112、CS0113、CS0238、CS0418、CS0549）：`abstract` / `sealed` 只给 class；继承相关的修饰符只给函数和属性，不给 `static` 的、不给 struct 的（`override` 除外）；`sealed` 要和 `override` 一起；接口成员不写可见性和继承相关的修饰符（ADR-0052）；`extension` 块上只能写 `public`，扩展的成员没有 `protected` 和继承相关的修饰符（ADR-0054） | `abstract struct S`、`public sealed func F(self)`、接口里的 `public func F(self)`、`static extension V` |
 | `NYX2118` | 冒号后面的类型不能在这里（同 C# 的 CS0509、CS0527、CS0709、CS1721、CS1722、CS0644、CS0060）：class 的基类写在最前面、只有一个，不能是 sealed、static、struct、enum、函数类型或 .NET 特有的基类；struct、接口、带数据的 enum 只能写接口；`public` 类型的基类型也要是 `public` 的 | `class C : String`、`struct S : A`、`class B : IDisposable, A` |
 | `NYX2119` | 类继承自己、接口继承自己（经过别的类型也算，同 C# 的 CS0146、CS0529），报在闭合这个环的冒号后面 | `class A : B`、`class B : A` |
 | `NYX2120` | 冒号后面同一个接口写了两次（同 C# 的 CS0528） | `class C : IDisposable, IDisposable` |
@@ -314,7 +314,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2122` | 要重写的成员不能重写：不是 `virtual` / `abstract` / `override`、是 `sealed` 或 `static` 的，或者不是同一种成员（同 C# 的 CS0506、CS0239、CS0505） | 重写基类的普通函数 |
 | `NYX2123` | 重写写得和被重写的不一样（ADR-0052 决策 1、2，ADR-0053 决策 4）：类型参数的个数、名字和约束，参数名、参数类型（`?` 也算）、默认值（有没有、值是多少）、返回类型（只能去掉最外层引用类型的 `?`）、属性的类型和访问器；消息给出基类那一行的写法 | 基类 `F(self, amount: int)`，重写写 `F(self, damage: int)` |
 | `NYX2124` | 重写的可见性和基类不一样（ADR-0015，同 C# 的 CS0507）；消息给出应写的修饰 | 基类 `protected virtual`，重写写 `public override` |
-| `NYX2125` | 和基类型看得见（`public`、`protected`）的成员同名、又不是重写（ADR-0052 决策 3）：Nyxel 不隐藏也不跨层重载；实现接口的函数除外 | 基类有 `Destroy()` 时声明 `Destroy(self, delay: float)` |
+| `NYX2125` | 和基类型看得见（`public`、`protected`）的成员同名、又不是重写（ADR-0052 决策 3）：Nyxel 不隐藏也不跨层重载；实现接口的函数除外。扩展的成员和被扩展类型的 `public` 成员同名（ADR-0054 决策 3），或者和放进同一个 C# 类的 Nyxel enum 的函数同名，也是它 | 基类有 `Destroy()` 时声明 `Destroy(self, delay: float)`；`extension List<int> { func Add(self, a: int, b: int) }` |
 | `NYX2126` | 和基类型能重写的同名函数或属性同名、却没写 `override`（ADR-0052 决策 3；C# 只警告 CS0114，结果是隐藏）；消息给出 `override` 的写法 | `public func ToString(self) -> string` |
 | `NYX2127` | 不是 `abstract` 的类没有重写基类型的全部 abstract 成员（同 C# 的 CS0534）；消息列出缺的，写法照抄 | 继承 `abstract func F(self)` 却没写 `override func F` |
 | `NYX2128` | 没实现冒号后面的接口（和它继承的接口）的全部函数和属性（同 C# 的 CS0535）；消息列出缺的 | `class C : IDisposable` 没有 `Dispose` |
@@ -335,6 +335,12 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2143` | 写了 `T?`，T 的约束却看不出它是 class 还是 struct（ADR-0031 决策 1）：没约束、只有 `notnull` 或只有接口约束；消息说明加 `class` / 基类或 `struct` | `static func Find<T>(...) -> T?` |
 | `NYX2144` | 约束写得不对（同 C# 的 CS0401、CS0405、CS0406、CS0449、CS0450、CS0451、CS0454、CS0455、CS0456、CS0701、CS0702、CS0703）：`class`、`struct`、`unmanaged`、`notnull`、基类只能有一个而且写在最前，`new()` 写在最后、不和 struct 一起；同一个写两次；约束成环；不能当约束的类型（struct、sealed 的类、`object`）；约束写了 `?`；公开声明的约束用了只在本程序集可见的类型 | `<T: IDisposable and class>`、`<T: int>`、`<T: U, U: T>` |
 | `NYX2145` | 程序入口 `Main` 在泛型类型里或者自己有类型参数（同 C# 的 CS0402） | `class P<T> { static func Main() { } }` |
+| `NYX2146` | 扩展里写了只有类型才有的成员（ADR-0014，同 C# 的 CS9282）：字段（包括 `static let`）、`init`、事件、存值的属性（访问器都没有体） | `extension Vector3 { var cache: float = 0 }`、`public property Up: Vector3 { get }` |
+| `NYX2147` | 扩展的 `var self` 函数，被扩展的类型不是 struct（ADR-0032 决策 2，同 C# 的 CS9300）：class、接口，或者没有 `struct` 约束的类型参数 | `extension Enemy { func Hit(var self) { } }` |
+| `NYX2148` | 同一个命名空间里扩展同一个类型（不看类型实参）的块之间成员同名（ADR-0054 决策 2）：私有的、属性、静态的都算；消息指出另一个在哪 | 两个文件里各有 `extension Vector3 { func Helper(self) ... }`；`extension<T> List<T>` 和 `extension List<int>` 都有 `Total` |
+| `NYX2149` | Nyxel 的类型和生成的 C# 类同名：放扩展的 `Vector3Extensions`（ADR-0054），或者放 enum 函数的 `ElementExtensions`（ADR-0029） | 同一个命名空间里有 `extension Vector3` 又声明了 `class Vector3Extensions` |
+| `NYX2150` | `public extension` 扩展的类型（或者它的类型实参）不是 `public` 的（ADR-0054 决策 1，同 C# 的 CS0051） | `public extension Enemy`，`Enemy` 没写 `public` |
+| `NYX2151` | `extension` 后面的类型里有像类型参数的名字（`T`、`TKey`），又没有这个类型：多半是漏写了 `extension<T>`（ADR-0031），消息给出写法 | `extension List<T> { ... }` 写成 `extension<T> List<T>` |
 
 ## 不在语法阶段报的
 

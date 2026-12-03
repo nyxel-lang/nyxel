@@ -7,37 +7,102 @@ namespace Nyxel.Compiler.Symbols;
 /// <summary>
 /// A type declared in Nyxel. The declaration pass creates it; the later passes fill in its base type and members
 /// (docs/design/semantic-analysis.md, "分几遍"), after which it doesn't change.
+/// <para>
+/// An <c>extension</c> block (ADR-0014, ADR-0054) is one too (<see cref="IsExtension"/>): its members are declared
+/// and bound as a type's, with <c>self</c> of the type it extends. It has no name in Nyxel; its <see cref="Name"/> is
+/// the C# static class it goes into (<c>Vector3Extensions</c>). Callers reach its members through the static methods
+/// C# makes of them (<see cref="GetExtensionMethods"/>, <see cref="GetBlockMembers"/>), as they do a C# block's.
+/// </para>
 /// </summary>
 internal sealed class SourceNamedTypeSymbol : NamedTypeSymbol
 {
     private readonly List<Symbol> _members = [];
     private readonly NamespaceSymbol _containingNamespace;
+    private readonly Dictionary<string, List<MethodSymbol>> _extensionMethods = [];
+    private readonly Dictionary<string, List<ExtensionBlockMember>> _blockMembers = [];
 
     public SourceNamedTypeSymbol(MemberDeclarationSyntax syntax, SyntaxTree syntaxTree, NamespaceSymbol containingNamespace)
     {
-        if (syntax is not (TypeDeclarationSyntax or EnumDeclarationSyntax))
+        if (syntax is not (TypeDeclarationSyntax or EnumDeclarationSyntax or ExtensionDeclarationSyntax))
         {
-            throw new ArgumentException("A type is declared by a type or enum declaration.", nameof(syntax));
+            throw new ArgumentException("A type is declared by a type, enum or extension declaration.", nameof(syntax));
         }
         Syntax = syntax;
         SyntaxTree = syntaxTree;
         _containingNamespace = containingNamespace;
     }
 
-    /// <summary>The <see cref="TypeDeclarationSyntax"/> or <see cref="EnumDeclarationSyntax"/>.</summary>
+    /// <summary>The <see cref="TypeDeclarationSyntax"/>, <see cref="EnumDeclarationSyntax"/> or <see cref="ExtensionDeclarationSyntax"/>.</summary>
     public MemberDeclarationSyntax Syntax { get; }
 
     public SyntaxTree SyntaxTree { get; }
 
-    public SyntaxToken Identifier => Syntax is EnumDeclarationSyntax enumeration ? enumeration.Identifier : ((TypeDeclarationSyntax)Syntax).Identifier;
+    /// <summary>The type's name; <c>extension</c> for an extension block.</summary>
+    public SyntaxToken Identifier => Syntax switch
+    {
+        EnumDeclarationSyntax enumeration => enumeration.Identifier,
+        ExtensionDeclarationSyntax extension => extension.ExtensionKeyword,
+        _ => ((TypeDeclarationSyntax)Syntax).Identifier,
+    };
 
     /// <summary>The declared members; for an enum, those after its cases.</summary>
-    public SyntaxList<MemberDeclarationSyntax> MemberSyntaxes =>
-        Syntax is EnumDeclarationSyntax enumeration ? enumeration.Members : ((TypeDeclarationSyntax)Syntax).Members;
+    public SyntaxList<MemberDeclarationSyntax> MemberSyntaxes => Syntax switch
+    {
+        EnumDeclarationSyntax enumeration => enumeration.Members,
+        ExtensionDeclarationSyntax extension => extension.Members,
+        _ => ((TypeDeclarationSyntax)Syntax).Members,
+    };
 
-    public BaseListSyntax? BaseList => Syntax is EnumDeclarationSyntax enumeration ? enumeration.BaseList : ((TypeDeclarationSyntax)Syntax).BaseList;
+    public BaseListSyntax? BaseList => Syntax switch
+    {
+        EnumDeclarationSyntax enumeration => enumeration.BaseList,
+        TypeDeclarationSyntax type => type.BaseList,
+        _ => null,
+    };
 
-    public override string Name => Identifier.Text;
+    public override string Name => IsExtension ? DeclaredClassName ?? "Extensions" : Identifier.Text;
+
+    /// <summary>An <c>extension</c> block (ADR-0014): no type of its own, members for the type it extends.</summary>
+    public bool IsExtension => Syntax is ExtensionDeclarationSyntax;
+
+    /// <summary>For an extension block, the type after <c>extension</c>: the type of <c>self</c>. Bound in the third pass.</summary>
+    public TypeSymbol? ExtendedType { get; internal set; }
+
+    /// <summary>For an extension block, the C# static class its members go into (ADR-0054), from the type it extends.</summary>
+    internal string? DeclaredClassName { get; set; }
+
+    /// <summary>What <c>self</c> is in the type's functions: the type itself, or the type an extension block extends.</summary>
+    public TypeSymbol SelfType => IsExtension ? ExtendedType ?? ErrorTypeSymbol.Instance : this;
+
+    /// <summary>
+    /// The static methods C# makes of an extension block's functions with <c>self</c>, named <paramref name="name"/>:
+    /// extension methods, whose first parameter takes the value before the dot.
+    /// </summary>
+    public IEnumerable<MethodSymbol> GetExtensionMethods(string name) => _extensionMethods.TryGetValue(name, out var methods) ? methods : [];
+
+    /// <summary>An extension block's properties and static functions named <paramref name="name"/>, with the type it extends.</summary>
+    internal IEnumerable<ExtensionBlockMember> GetBlockMembers(string name) => _blockMembers.TryGetValue(name, out var members) ? members : [];
+
+    /// <summary>The names an extension block's members are found by, for saying which <c>import</c> is missing.</summary>
+    internal IEnumerable<string> ExtensionMemberNames => _extensionMethods.Keys.Concat(_blockMembers.Keys);
+
+    internal void AddExtensionMethod(MethodSymbol method)
+    {
+        if (!_extensionMethods.TryGetValue(method.Name, out var methods))
+        {
+            _extensionMethods[method.Name] = methods = [];
+        }
+        methods.Add(method);
+    }
+
+    internal void AddBlockMember(string name, ExtensionBlockMember member)
+    {
+        if (!_blockMembers.TryGetValue(name, out var members))
+        {
+            _blockMembers[name] = members = [];
+        }
+        members.Add(member);
+    }
 
     /// <summary>
     /// An enum without data is a C# enum; a <c>struct enum</c> is a struct and a <c>class enum</c> a class, as they are
@@ -81,7 +146,7 @@ internal sealed class SourceNamedTypeSymbol : NamedTypeSymbol
     internal ImmutableArray<TypeParameterSymbol> DeclaredTypeParameters { get; set; } = [];
 
     /// <summary>The <c>&lt;T: ...&gt;</c> after the name, if any.</summary>
-    public TypeParameterListSyntax? TypeParameterList => (Syntax as TypeDeclarationSyntax)?.TypeParameterList;
+    public TypeParameterListSyntax? TypeParameterList => (Syntax as TypeDeclarationSyntax)?.TypeParameterList ?? (Syntax as ExtensionDeclarationSyntax)?.TypeParameterList;
 
     public override NamedTypeSymbol? BaseType => DeclaredBaseType;
 
@@ -191,9 +256,10 @@ internal sealed class SourceMethodSymbol : MethodSymbol
 
     /// <summary>
     /// A method of a struct that can't change <c>self</c>: a <c>self</c> method and a <c>get</c> (ADR-0008, ADR-0044).
-    /// A <c>set</c> and a <c>var self</c> method can, and so can an <c>init</c>, which builds the value.
+    /// A <c>set</c> and a <c>var self</c> method can, and so can an <c>init</c>, which builds the value. In an
+    /// extension block the same holds for the extended type, when it is a struct (ADR-0032).
     /// </summary>
-    public override bool IsReadOnly => ContainingType.TypeKind == TypeKind.Struct && !IsStatic
+    public override bool IsReadOnly => (ContainingType.TypeKind == TypeKind.Struct || ContainingType.IsExtension) && !IsStatic
         && MethodKind is MethodKind.Ordinary or MethodKind.PropertyGet && !HasVarSelf;
 
     public override TypeSymbol ReturnType => DeclaredReturnType;

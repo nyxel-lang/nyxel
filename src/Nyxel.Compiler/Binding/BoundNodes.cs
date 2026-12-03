@@ -276,7 +276,14 @@ internal sealed class BoundParameterAccess(SyntaxNode syntax, ParameterSymbol pa
     public ParameterSymbol Parameter { get; } = parameter;
 }
 
-internal sealed class BoundSelf(SyntaxNode syntax, NamedTypeSymbol type) : BoundExpression(syntax, type);
+/// <summary>
+/// <c>self</c>. In an extension block (<paramref name="extension"/>) it is the value the function is called on, of the
+/// extended type, which a check narrows as it does a parameter (an extension of <c>string?</c>, ADR-0054).
+/// </summary>
+internal sealed class BoundSelf(SyntaxNode syntax, TypeSymbol type, SourceNamedTypeSymbol? extension = null) : BoundExpression(syntax, type)
+{
+    public SourceNamedTypeSymbol? Extension { get; } = extension;
+}
 
 /// <summary>
 /// <c>super</c> before a dot (ADR-0013): <c>self</c> seen as its base type, whose members are called as the base type
