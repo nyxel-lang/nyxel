@@ -43,6 +43,13 @@ internal sealed partial class MethodBinder
 
     public BoundBlock BindBody()
     {
+        var body = BindBodyCore();
+        CheckBaseInit();
+        return body;
+    }
+
+    private BoundBlock BindBodyCore()
+    {
         var method = _method ?? throw new InvalidOperationException("Not a function.");
         var (body, expressionBody) = method.Syntax switch
         {

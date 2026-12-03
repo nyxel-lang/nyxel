@@ -533,6 +533,8 @@ internal sealed class MetadataMethodSymbol(SymbolTable table, CodeAnalysis.IMeth
 
     public override bool IsOverride => method.IsOverride;
 
+    public override bool IsSealed => method.IsSealed;
+
     public override bool IsAsync => method.IsAsync;
 
     public override bool IsReadOnly => method.IsReadOnly;
@@ -616,6 +618,23 @@ internal sealed class MetadataPropertySymbol(SymbolTable table, CodeAnalysis.IPr
     }
 
     public override RefKind ReturnRefKind => SymbolTable.ToRefKind(property.RefKind);
+
+    public override bool IsAbstract => property.IsAbstract;
+
+    public override bool IsVirtual => property.IsVirtual;
+
+    public override bool IsOverride => property.IsOverride;
+
+    public override bool IsSealed => property.IsSealed;
+
+    public override PropertySymbol? OverriddenProperty =>
+        property.OverriddenProperty is { } overridden ? table.GetMember(overridden.OriginalDefinition) as PropertySymbol : null;
+
+    public override Accessibility GetterAccessibility =>
+        property.GetMethod is { } getter ? SymbolTable.ToAccessibility(getter.DeclaredAccessibility) : Accessibility;
+
+    public override Accessibility SetterAccessibility =>
+        property.SetMethod is { } setter ? SymbolTable.ToAccessibility(setter.DeclaredAccessibility) : Accessibility;
 
     public override bool HasGetter => property.GetMethod is { } getter && IsAccessible(getter);
 

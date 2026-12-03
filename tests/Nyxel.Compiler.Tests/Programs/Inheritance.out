@@ -1,0 +1,11 @@
+slime with 21 hp (splat)
+boss with 90 hp
+slime with 16 hp
+slime with 16 hp
+5 Slime
+enemy: slime with 16 hp
+pickup: 5 coins
+pickup: a heart
+rule: not always
+False True
+game: out of mana

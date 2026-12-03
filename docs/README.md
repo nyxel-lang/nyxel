@@ -76,5 +76,6 @@
 | [0049](decisions/0049-function-values-positional-arguments.md) | 调用 `func(...)` 类型的值只按位置传实参：它的参数没有名字（.NET 起的 `arg1`、`arg2` 和 lambda 的参数名都不算）；C# 声明的委托照旧能带名字 |
 | [0050](decisions/0050-lambda-written-types-exact.md) | lambda 写出的参数类型、返回类型和函数类型完全一样，`?` 也算（`func(s: string)` 不能当 `func(string?)` 用）；不写就取函数类型的 |
 | [0051](decisions/0051-extension-calls-receivers-literal-conversions.md) | 调用扩展：`T?` 的值能调第一个参数接受 null 的扩展；类型自己的函数都不适用才找扩展、按命名空间分层找，同 C#；接收者不做数值转换，点前面的字面量用默认类型；字面量第 1 步里有类型的实参可以经过引用转换和装箱（修订 ADR-0037） |
+| [0052](decisions/0052-override-signatures-same-names-interface-members.md) | 重写和接口：重写照抄基类的参数名和默认值；返回类型可以去掉最外层的 `?`，其余完全一样；子类不能和基类看得见的成员同名，`override` 除外；接口先不支持默认实现、静态成员、显式实现；接口函数写 `var self` 表示 struct 的实现可以改自己 |
 
 新建决策：`./tools/new-adr.ps1 <slug>`。

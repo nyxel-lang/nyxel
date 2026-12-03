@@ -141,11 +141,17 @@ public sealed class NyxelCompilation
                             defaultValues.Add(parameter, new MethodBinder(context, scope, type, null).BindDefaultValue(defaultValue, parameter.Type));
                         }
                     }
+                    // An abstract function, or one in an interface, has no body (ADR-0052); a missing one was reported.
+                    if (method.IsAbstract || !method.HasBody)
+                    {
+                        continue;
+                    }
                     var body = new MethodBinder(context, scope, type, method).BindBody();
                     bodies.Add(method, body);
                     CheckFlow(context, type, method, body);
                 }
             }
+            Declarer.CheckDefaultValues(context, declared, defaultValues);
             _program = new BoundProgram(declared, bodies, initializers, defaultValues, diagnostics.ToImmutable());
         }
         return _program;

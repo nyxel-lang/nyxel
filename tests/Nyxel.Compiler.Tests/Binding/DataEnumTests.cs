@@ -87,7 +87,11 @@ public class DataEnumTests
     [InlineData("class enum S {\n    case A(Inner: S)\n}", null)]
     [InlineData("struct enum S {\n    case A(X: int = 1)\n}", "NYX2001 2:19")]
     [InlineData("class enum S {\n    case A(X: int, X: int)\n}", "NYX2031 2:20")]
-    [InlineData("struct enum S : IDisposable {\n    case A(X: int)\n}", "NYX2001 1:15")]
+    // Only interfaces after the colon, which the enum implements (ADR-0029).
+    [InlineData("struct enum S : IDisposable {\n    case A(X: int)\n}", "NYX2128 1:17")]
+    [InlineData("struct enum S : IDisposable {\n    case A(X: int)\n\n    public func Dispose(self) { }\n}", null)]
+    [InlineData("class enum S : IDisposable {\n    case A(X: int)\n\n    public func Dispose(self) { }\n}", null)]
+    [InlineData("class enum S : Exception {\n    case A(X: int)\n}", "NYX2118 1:16")]
     public void CaseDeclarations(string source, string? expected) =>
         Assert.Equal(expected is null ? [] : [expected], DiagnosticsOf("import System\n\n" + source).Select(d => Shift(d, -2)));
 

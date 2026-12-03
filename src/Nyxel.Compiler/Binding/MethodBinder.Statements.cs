@@ -28,6 +28,7 @@ internal sealed partial class MethodBinder
         ReturnStatementSyntax returnStatement => BindReturn(returnStatement, returnStatement.ReturnKeyword, returnStatement.Expression),
         JumpStatementSyntax jump => BindJump(jump),
         ThrowStatementSyntax throwStatement => BindThrow(throwStatement, throwStatement.Expression),
+        InitStatementSyntax initStatement => BindInitStatement(initStatement),
         _ => new BoundExpressionStatement(syntax, NotSupported(FirstToken(syntax), Describe(syntax))),
     };
 

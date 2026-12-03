@@ -1,0 +1,165 @@
+import System
+import System.Collections.Generic
+
+/// Things that can say what they are.
+interface IDescribable {
+    func Describe(self) -> string
+    property Name: string { get }
+}
+
+/// A timer that counts down; a struct's implementation may change it (ADR-0052).
+interface ICooldown {
+    func Ready(self) -> bool
+    func Tick(var self, dt: float)
+}
+
+abstract class Enemy : IDescribable, IComparable<Enemy> {
+    var hp: int
+
+    init(hp: int) {
+        self.hp = hp
+    }
+
+    public property Name: string {
+        get = "enemy"
+    }
+
+    public property HP: int {
+        get = self.hp
+    }
+
+    public virtual func TakeDamage(self, amount: int, critical: bool = false) {
+        if critical {
+            self.hp -= amount * 2
+        } else {
+            self.hp -= amount
+        }
+    }
+
+    public abstract func Describe(self) -> string
+
+    protected virtual func OnDeath(self) -> string = "gone"
+
+    public func Report(self) -> string = $"{self.Describe()} ({self.OnDeath()})"
+
+    public func CompareTo(self, other: Enemy?) -> int {
+        if other == null {
+            return 1
+        }
+        return self.hp.CompareTo(other.HP)
+    }
+}
+
+class Slime : Enemy {
+    init() {
+        init super(hp = 30)
+    }
+
+    // Written as Enemy.TakeDamage is: the same names and default value (ADR-0052).
+    public override func TakeDamage(self, amount: int, critical: bool = false) {
+        super.TakeDamage(amount = amount / 2, critical = critical)
+    }
+
+    public override func Describe(self) -> string = $"slime with {self.HP} hp"
+
+    protected override func OnDeath(self) -> string = "splat"
+
+    // object.ToString returns string?; this one promises a string.
+    public override func ToString(self) -> string = "Slime"
+}
+
+sealed class Boss : Enemy {
+    init(hp: int) {
+        init super(hp = hp)
+    }
+
+    public override func Describe(self) -> string = $"boss with {self.HP} hp"
+}
+
+class GameError : Exception {
+    init(message: string) {
+        init super(message)
+    }
+
+    public override property Message: string {
+        get = $"game: {super.Message}"
+    }
+}
+
+struct Cooldown : ICooldown {
+    var left: float = 1
+
+    public func Ready(self) -> bool = self.left <= 0
+
+    public func Tick(var self, dt: float) {
+        self.left -= dt
+    }
+}
+
+struct enum Pickup : IDescribable {
+    case Coin(Value: int)
+    case Heart
+
+    public property Name: string {
+        get = "pickup"
+    }
+
+    public func Describe(self) -> string = match self {
+        case Coin(value) -> $"{value} coins"
+        case Heart -> "a heart"
+    }
+}
+
+class enum Rule : IDescribable {
+    case Always
+    case Not(Inner: Rule)
+
+    public property Name: string {
+        get = "rule"
+    }
+
+    public func Describe(self) -> string = match self {
+        case Always -> "always"
+        case Not(inner) -> $"not {inner.Describe()}"
+    }
+}
+
+class Program {
+    static func Main() {
+        let slime = new Slime()
+        slime.TakeDamage(10)
+        slime.TakeDamage(amount = 4, critical = true)
+        Console.WriteLine(slime.Report())
+
+        let enemies = new List<Enemy>()
+        enemies.Add(new Boss(hp = 100))
+        enemies.Add(slime)
+        for e in enemies {
+            e.TakeDamage(10)
+            Console.WriteLine(e.Describe())
+        }
+        enemies.Sort()
+        Console.WriteLine(enemies[0].Describe())
+
+        let text = slime.ToString()
+        Console.WriteLine($"{text.Length} {slime}")
+
+        let things = new List<IDescribable>()
+        things.Add(slime)
+        things.Add(new Pickup.Coin(5))
+        things.Add(Pickup.Heart)
+        things.Add(new Rule.Not(Rule.Always))
+        for thing in things {
+            Console.WriteLine($"{thing.Name}: {thing.Describe()}")
+        }
+
+        var c = new Cooldown()
+        c.Tick(0.5)
+        let boxed: ICooldown = c
+        boxed.Tick(0.5)
+        Console.WriteLine($"{c.Ready()} {boxed.Ready()}")
+
+        let error: Exception = new GameError("out of mana")
+        Console.WriteLine(error.Message)
+    }
+}

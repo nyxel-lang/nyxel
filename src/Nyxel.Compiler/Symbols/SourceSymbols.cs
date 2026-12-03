@@ -81,6 +81,17 @@ internal sealed class SourceNamedTypeSymbol : NamedTypeSymbol
 
     internal NamedTypeSymbol? DeclaredBaseType { get; set; }
 
+    /// <summary>The interfaces after the colon (ADR-0008, ADR-0029).</summary>
+    public override ImmutableArray<NamedTypeSymbol> Interfaces => DeclaredInterfaces;
+
+    internal ImmutableArray<NamedTypeSymbol> DeclaredInterfaces { get; set; } = [];
+
+    /// <summary>An <c>abstract class</c>, or an interface: it can't be created, only derived from.</summary>
+    public override bool IsAbstract => TypeKind == TypeKind.Interface || Syntax.Modifiers.Any(m => m.Kind == SyntaxKind.AbstractKeyword);
+
+    /// <summary>A <c>sealed class</c>; structs and enums of every kind can't be derived from either.</summary>
+    public override bool IsSealed => TypeKind is TypeKind.Struct or TypeKind.Enum || IsDataEnum || Syntax.Modifiers.Any(m => m.Kind == SyntaxKind.SealedKeyword);
+
     public override ImmutableArray<Symbol> GetMembers() => [.. _members];
 
     internal void AddMember(Symbol member) => _members.Add(member);
@@ -126,6 +137,7 @@ internal sealed class SourceMethodSymbol : MethodSymbol
     {
         null => Accessibility.Public,
         InitDeclarationSyntax init => InitAccessibility(init.Modifiers),
+        MemberDeclarationSyntax when ContainingType.TypeKind == TypeKind.Interface => Accessibility.Public,
         MemberDeclarationSyntax member => MemberAccessibility(member.Modifiers),
         AccessorDeclarationSyntax accessor when Property is { } property =>
             AccessorAccessibility(accessor.Modifiers) ?? property.Accessibility,
@@ -133,6 +145,40 @@ internal sealed class SourceMethodSymbol : MethodSymbol
     };
 
     public override bool IsAsync => Syntax is FunctionDeclarationSyntax function && function.Modifiers.Any(m => m.Kind == SyntaxKind.AsyncKeyword);
+
+    /// <summary>
+    /// The modifiers that say how the function takes part in inheritance: the function's own, or for an accessor its
+    /// property's (C# writes <c>virtual</c> and <c>override</c> on the property).
+    /// </summary>
+    private SyntaxList<SyntaxToken> InheritanceModifiers => Syntax switch
+    {
+        FunctionDeclarationSyntax function => function.Modifiers,
+        AccessorDeclarationSyntax when Property is { } property => property.Syntax.Modifiers,
+        _ => SyntaxList<SyntaxToken>.Empty,
+    };
+
+    /// <summary>Has no body: <c>abstract</c>, or declared in an interface (ADR-0052).</summary>
+    public override bool IsAbstract => ContainingType.TypeKind == TypeKind.Interface && !IsStatic
+        || InheritanceModifiers.Any(m => m.Kind == SyntaxKind.AbstractKeyword);
+
+    public override bool IsVirtual => InheritanceModifiers.Any(m => m.Kind == SyntaxKind.VirtualKeyword);
+
+    public override bool IsOverride => InheritanceModifiers.Any(m => m.Kind == SyntaxKind.OverrideKeyword);
+
+    public override bool IsSealed => InheritanceModifiers.Any(m => m.Kind == SyntaxKind.SealedKeyword);
+
+    /// <summary>The base type's function or accessor this <c>override</c> overrides; found once every member is declared.</summary>
+    public override MethodSymbol? OverriddenMethod => DeclaredOverriddenMethod;
+
+    internal MethodSymbol? DeclaredOverriddenMethod { get; set; }
+
+    /// <summary>A function written with a body; one without is abstract, in an interface or a mistake.</summary>
+    public bool HasBody => Syntax switch
+    {
+        FunctionDeclarationSyntax function => function.Body is not null || function.ExpressionBody is not null,
+        AccessorDeclarationSyntax accessor => accessor.Body is not null || accessor.ExpressionBody is not null,
+        _ => true,
+    };
 
     /// <summary>A <c>var self</c> method of a struct, which changes the value it is called on (ADR-0008).</summary>
     public bool HasVarSelf { get; init; }
@@ -214,9 +260,12 @@ internal sealed class SourcePropertySymbol(SourceNamedTypeSymbol containingType,
 
     public override string Name => syntax.Identifier.Text;
 
-    public override NamedTypeSymbol ContainingType => containingType;
+    public override SourceNamedTypeSymbol ContainingType => containingType;
 
-    public override Accessibility Accessibility => SourceMethodSymbol.MemberAccessibility(syntax.Modifiers);
+    /// <summary>Private unless written otherwise; an interface's members are public without saying so (ADR-0008).</summary>
+    public override Accessibility Accessibility => containingType.TypeKind == TypeKind.Interface
+        ? Accessibility.Public
+        : SourceMethodSymbol.MemberAccessibility(syntax.Modifiers);
 
     public override TypeSymbol Type => type;
 
@@ -234,8 +283,23 @@ internal sealed class SourcePropertySymbol(SourceNamedTypeSymbol containingType,
 
     public override Accessibility SetterAccessibility => Setter?.Accessibility ?? Accessibility;
 
-    /// <summary>Accessors without bodies: the compiler stores the value.</summary>
-    public bool IsAuto => syntax.AccessorList.Accessors.All(a => a.Body is null && a.ExpressionBody is null);
+    /// <summary>Has no value of its own: <c>abstract</c>, or declared in an interface (ADR-0052).</summary>
+    public override bool IsAbstract => containingType.TypeKind == TypeKind.Interface && !IsStatic
+        || syntax.Modifiers.Any(m => m.Kind == SyntaxKind.AbstractKeyword);
+
+    public override bool IsVirtual => syntax.Modifiers.Any(m => m.Kind == SyntaxKind.VirtualKeyword);
+
+    public override bool IsOverride => syntax.Modifiers.Any(m => m.Kind == SyntaxKind.OverrideKeyword);
+
+    public override bool IsSealed => syntax.Modifiers.Any(m => m.Kind == SyntaxKind.SealedKeyword);
+
+    /// <summary>The base type's property this <c>override</c> overrides; found once every member is declared.</summary>
+    public override PropertySymbol? OverriddenProperty => DeclaredOverriddenProperty;
+
+    internal PropertySymbol? DeclaredOverriddenProperty { get; set; }
+
+    /// <summary>Accessors without bodies, not abstract: the compiler stores the value.</summary>
+    public bool IsAuto => !IsAbstract && syntax.AccessorList.Accessors.All(a => a.Body is null && a.ExpressionBody is null);
 
     /// <summary>An auto property with only <c>get</c>: set where it is declared and in an <c>init</c>, as a <c>let</c> field (ADR-0044).</summary>
     public bool IsReadOnly => IsAuto && Setter is null;

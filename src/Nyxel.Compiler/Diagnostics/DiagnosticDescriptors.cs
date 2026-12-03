@@ -789,6 +789,78 @@ public static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor NoMatchingExtension =
         Error("NYX2116", "No extension '{0}' of '{1}' takes ({2}).");
 
+    public static readonly DiagnosticDescriptor ModifierNotAllowed =
+        Error("NYX2117", "'{0}' can't be written here: {1}.");
+
+    public static readonly DiagnosticDescriptor BaseTypeNotAllowed =
+        Error("NYX2118", "'{0}' can't come after the colon of '{1}': {2}.");
+
+    public static readonly DiagnosticDescriptor InheritanceCycle =
+        Error("NYX2119", "'{0}' would inherit from itself: {1}.");
+
+    public static readonly DiagnosticDescriptor DuplicateBaseType =
+        Error("NYX2120", "'{0}' is already in the list.");
+
+    public static readonly DiagnosticDescriptor NothingToOverride =
+        Error("NYX2121", "The base types of '{0}' have no '{1}'{2} to override; remove 'override'.");
+
+    public static readonly DiagnosticDescriptor CannotOverride =
+        Error("NYX2122", "'{0}' can't be overridden: {1}.");
+
+    public static readonly DiagnosticDescriptor OverrideSignature =
+        Error("NYX2123", "Write the override as '{0}' is written ({1}): '{2}'.");
+
+    public static readonly DiagnosticDescriptor OverrideVisibility =
+        Error("NYX2124", "'{0}' is {1} in '{2}'; write '{1} override'.");
+
+    public static readonly DiagnosticDescriptor SameNameAsBaseMember =
+        Error("NYX2125", "'{1}' already has a member named '{0}', which Nyxel neither hides nor overloads; give this one another name.");
+
+    public static readonly DiagnosticDescriptor MissingOverride =
+        Error("NYX2126", "'{1}.{0}' can be overridden: to override it write '{2}'; otherwise give this one another name.");
+
+    public static readonly DiagnosticDescriptor AbstractNotImplemented =
+        Error("NYX2127", "'{0}' must override {1}, or be 'abstract'.");
+
+    public static readonly DiagnosticDescriptor InterfaceNotImplemented =
+        Error("NYX2128", "'{0}' doesn't implement {1} of '{2}'.");
+
+    public static readonly DiagnosticDescriptor ImplementationMismatch =
+        Error("NYX2129", "'{0}' implements '{1}', so {2}.");
+
+    public static readonly DiagnosticDescriptor MemberNeedsBody =
+        Error("NYX2130", "'{0}' needs a body; only an 'abstract' function and one in an interface have none.");
+
+    public static readonly DiagnosticDescriptor AbstractHasBody =
+        Error("NYX2131", "'{0}' is abstract, so it has no {1}; the types that derive from '{2}' give it one.");
+
+    public static readonly DiagnosticDescriptor AbstractInConcreteClass =
+        Error("NYX2132", "'{0}' is abstract, so '{1}' must be too: write 'abstract class {1}'.");
+
+    public static readonly DiagnosticDescriptor VirtualMemberPrivate =
+        Error("NYX2133", "A '{0}' member can't be private, or nothing could override it: write 'public {0}' or 'protected {0}'.");
+
+    public static readonly DiagnosticDescriptor InterfaceMemberKind =
+        Error("NYX2134", "An interface has functions and properties without bodies; {0} can't be in one.");
+
+    public static readonly DiagnosticDescriptor NoBaseInit =
+        Error("NYX2135", "'{0}' has no init without arguments for '{1}' to call{2}.");
+
+    public static readonly DiagnosticDescriptor InitCallNotFirst =
+        Error("NYX2136", "'{0}' can only be the first statement of an init.");
+
+    public static readonly DiagnosticDescriptor SelfInInitCall =
+        Error("NYX2137", "The arguments of '{0}' can't use '{1}': the object isn't built until it returns.");
+
+    public static readonly DiagnosticDescriptor SuperNotAvailable =
+        Error("NYX2138", "'{0}' {1}.");
+
+    public static readonly DiagnosticDescriptor AbstractThroughSuper =
+        Error("NYX2139", "'{0}' is abstract, so 'super.{1}' has nothing to call.");
+
+    public static readonly DiagnosticDescriptor ProtectedThroughOther =
+        Error("NYX2140", "'{0}' is protected: '{1}' can use it on 'self', 'super' or a value of '{1}' (or of a type derived from it), not on a value of '{2}'.");
+
     private static DiagnosticDescriptor Error(string id, string messageFormat) =>
         new(id, DiagnosticSeverity.Error, messageFormat);
 }

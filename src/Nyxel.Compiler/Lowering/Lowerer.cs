@@ -6,6 +6,7 @@ using Nyxel.Compiler.Syntax;
 using Nyxel.Compiler.Text;
 using CSharpFacts = Microsoft.CodeAnalysis.CSharp.SyntaxFacts;
 using CSharpLiteral = Microsoft.CodeAnalysis.CSharp.SymbolDisplay;
+using SpecialType = Microsoft.CodeAnalysis.SpecialType;
 
 namespace Nyxel.Compiler.Lowering;
 
@@ -74,13 +75,31 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
             return;
         }
         var access = type.Accessibility == Accessibility.Public ? "public" : "internal";
-        var keyword = type.TypeKind == TypeKind.Struct ? "struct" : "class";
-        _writer.WriteHidden($"{access} {keyword} {Escape(type.Name)}");
+        var (keyword, modifiers) = type.TypeKind switch
+        {
+            TypeKind.Struct => ("struct", ""),
+            TypeKind.Interface => ("interface", ""),
+            _ => ("class", type.IsAbstract ? "abstract " : type.IsSealed ? "sealed " : ""),
+        };
+        _writer.WriteHidden($"{access} {modifiers}{keyword} {Escape(type.Name)}{BaseList(type, [])}");
         _writer.WriteHidden("{");
         _writer.Indent();
         LowerMembers(type);
         _writer.Unindent();
         _writer.WriteHidden("}");
+    }
+
+    /// <summary>
+    /// <c> : Base, IFirst, ISecond</c>: a class's base class unless it is <c>object</c>, then the interfaces after the
+    /// colon (ADR-0008, ADR-0029), after any the lowering itself needs (<paramref name="first"/>).
+    /// </summary>
+    private static string BaseList(SourceNamedTypeSymbol type, IEnumerable<string> first)
+    {
+        var baseClass = type.TypeKind == TypeKind.Class && !type.IsDataEnum && type.BaseType is { SpecialType: not SpecialType.System_Object } baseType
+            ? [TypeName(baseType)]
+            : Array.Empty<string>();
+        var types = first.Concat(baseClass).Concat(type.Interfaces.Select(i => TypeName(i))).ToList();
+        return types.Count == 0 ? "" : " : " + string.Join(", ", types);
     }
 
     private void LowerMembers(SourceNamedTypeSymbol type)
@@ -130,7 +149,7 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
         var name = TypeName(type);
         if (type.TypeKind == TypeKind.Class)
         {
-            _writer.WriteHidden($"{access} closed record class {Escape(type.Name)}");
+            _writer.WriteHidden($"{access} closed record class {Escape(type.Name)}{BaseList(type, [])}");
             _writer.WriteHidden("{");
             _writer.Indent();
             foreach (var @case in cases)
@@ -148,7 +167,7 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
         }
 
         _writer.WriteHidden("[global::System.Runtime.CompilerServices.Union]");
-        _writer.WriteHidden($"{access} readonly record struct {Escape(type.Name)} : global::System.Runtime.CompilerServices.IUnion");
+        _writer.WriteHidden($"{access} readonly record struct {Escape(type.Name)}{BaseList(type, ["global::System.Runtime.CompilerServices.IUnion"])}");
         _writer.WriteHidden("{");
         _writer.Indent();
         foreach (var @case in cases)
@@ -394,8 +413,16 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
     private void LowerProperty(SourcePropertySymbol property)
     {
         var syntax = property.Syntax;
-        var modifiers = Modifiers(property.Accessibility, property.IsStatic);
+        var modifiers = MemberModifiers(property.ContainingType, property.Accessibility, property.IsStatic,
+            property.IsAbstract, property.IsVirtual, property.IsOverride, property.IsSealed);
         var name = $"{TypeName(property.Type)} {Escape(property.Name)}";
+        if (property.IsAbstract)
+        {
+            var accessors = string.Join(" ", new[] { property.Getter, property.Setter }.OfType<SourceMethodSymbol>()
+                .Select(a => $"{AccessorModifiers(property, a)}{(a.MethodKind == MethodKind.PropertyGet ? "get" : "set")};"));
+            _writer.WriteMapped(_source, TextSpan.FromBounds(syntax.Span.Start, syntax.TypeAnnotation.Span.End), $"{modifiers}{name} {{ {accessors} }}");
+            return;
+        }
         if (property.IsAuto)
         {
             var accessors = string.Join(" ", new[] { property.Getter, property.Setter }.OfType<SourceMethodSymbol>()
@@ -441,12 +468,35 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
         var parameters = string.Join(", ", method.Parameters.Select(p => $"{TypeName(p.Type)} {Escape(p.Name)}{DefaultValue(p)}"));
         // A struct's self function can't change the value: C#'s readonly method (ADR-0008).
         var readOnly = method.IsReadOnly ? "readonly " : "";
+        var modifiers = MemberModifiers(type, method.Accessibility, method.IsStatic, method.IsAbstract, method.IsVirtual, method.IsOverride, method.IsSealed);
         var header = method.MethodKind == MethodKind.Constructor
             ? $"{Modifiers(method.Accessibility, isStatic: false)}{Escape(type.Name)}({parameters})"
-            : $"{Modifiers(method.Accessibility, method.IsStatic)}{readOnly}{TypeName(method.ReturnType)} {Escape(method.Name)}({parameters})";
+            : $"{modifiers}{readOnly}{TypeName(method.ReturnType)} {Escape(method.Name)}({parameters})";
+        if (method.IsAbstract)
+        {
+            _writer.WriteMapped(_source, ((FunctionDeclarationSyntax)method.Syntax!).Identifier.Span, header + ";");
+            return;
+        }
         _writer.WriteHidden(header);
+        if (program.Bodies[method].Statements.FirstOrDefault() is BoundInitCall initCall)
+        {
+            // Mapped to the 'init super(...)' line, so that the debugger stops there before the base part is built.
+            _writer.Indent();
+            _writer.WriteMapped(_source, initCall.Syntax.Span, $": base({Arguments(initCall.Arguments)})");
+            _writer.Unindent();
+        }
         LowerBody(method);
     }
+
+    /// <summary>
+    /// The modifiers of a function or property: its visibility and <c>static</c>, and how it is inherited (ADR-0008).
+    /// An interface's members have none: they are public and abstract to C# without saying so.
+    /// </summary>
+    private static string MemberModifiers(NamedTypeSymbol type, Accessibility accessibility, bool isStatic, bool isAbstract, bool isVirtual, bool isOverride, bool isSealed) =>
+        type.TypeKind == TypeKind.Interface
+            ? ""
+            : Modifiers(accessibility, isStatic) + (isAbstract ? "abstract " : "") + (isVirtual ? "virtual " : "")
+                + (isSealed ? "sealed " : "") + (isOverride ? "override " : "");
 
     /// <summary>
     /// <c> = value</c> for a parameter with a default. C# takes a constant, <c>null</c> or <c>new S()</c> there: a value
@@ -527,6 +577,9 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 break;
             case BoundExpressionStatement expression:
                 Mapped(statement, $"{Expression(expression.Expression)};");
+                break;
+            case BoundInitCall:
+                // Written as ': base(...)' after the constructor's parameters (LowerMethod).
                 break;
             case BoundAssignment { Target: BoundPropertyAccess { Property: ExtensionPropertySymbol { Setter: { } setter } property } target } assignment:
                 // The setter of an extension property, called as the static method C# makes of it.
@@ -777,6 +830,8 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 return ($"{Expression(coalesce.Left, CoalescePrecedence + 1)} ?? {right}", CoalescePrecedence);
             case BoundSelf:
                 return (_self, PrimaryPrecedence);
+            case BoundSuper:
+                return ("base", PrimaryPrecedence);
             case BoundFieldAccess field:
                 return ($"{FieldOwner(field)}.{Escape(field.Field.Name)}", PrimaryPrecedence);
             case BoundPropertyAccess { Property: ExtensionPropertySymbol { Getter: { } getter } extension } property:

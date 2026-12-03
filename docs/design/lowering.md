@@ -111,6 +111,12 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
 - **扩展**（ADR-0014、ADR-0051）：Binder 把扩展调用绑成它本来的静态调用，接收者是第一个实参，降级照写：`list.Where(f)` 是 `global::System.Linq.Enumerable.Where<int>(list, ...)`。生成的 C# 不写 `using`，C# 不用再找一遍扩展，选中的就是 Binder 选的那个。
   - C# 的 `this ref` 扩展，接收者前面写 `ref`（`global::Lib.Ext.Bump(ref c)`）；`this in` 不写，C# 照样按引用传或者用临时变量。
   - C# 14 extension 块的函数用 C# 为它生成的静态方法（实例函数的那个本来就是扩展方法）；属性读写成访问器的静态方法，`global::Lib.Ext.get_Second<int>(list)`、`global::Lib.Ext.set_Stored(ref c, 3)`（`ExtensionPropertySymbol`）；静态成员同样，`global::Lib.Ext.Make<string>()`。同 Nyxel 的 enum 成员。
+- **继承和接口**（ADR-0008、ADR-0013、ADR-0052）：
+  - 类型的头一行：`abstract` / `sealed` 照写，冒号后面先写基类（是 `object` 时不写），再写接口：`internal abstract class Enemy : global::IDescribable, global::System.IComparable<global::Enemy>`。struct 只写接口；`struct enum` 写在 `IUnion` 后面，`class enum` 写在 `closed record class` 后面。接口是 C# 的 `interface`。
+  - 成员的修饰符照写，顺序是可见性、`static`、`abstract` / `virtual` / `sealed`、`override`。abstract 的函数一行，映射到函数名，以 `;` 结束；abstract 的属性是 `{ get; set; }`，映射到声明开头到类型。接口的成员不写修饰符：`string Describe();`、`string Name { get; }`。
+  - 重写照抄的默认值（ADR-0052 决策 1）照写在 C# 的 override 上，C# 代码经子类调用时也是同一个默认值。重写的返回类型去掉的 `?` 在 C# 里看不见（`#nullable disable`），C# 认它是同一个签名。
+  - `init super(...)` 是构造函数头后面单独一行的 `: base(...)`，映射到 Nyxel 的那一句：断点停在基类部分构造之前。实参按源码顺序写，同调用。没写时不写，C# 自己调用基类不带实参的构造函数，Binder 已经确认它在。
+  - `super.Name` 是 `base.Name`。
 - **泛型函数**（ADR-0012、ADR-0037，`Lowerer.TypeArguments`）：调用和函数名当值都写出类型实参，推断出来的也写，`global::System.Array.IndexOf<float>(weights, 0.5f)`、`global::System.Linq.Enumerable.ToList<int>`。C# 不再自己推断：字面量跟着有类型的实参推出的类型（`IndexOf<float>`）C# 推不出来，写出来就和 Binder 一致。写了类型实参，C# 只在同样个数类型参数的重载里选，选中的仍是 Binder 选的那个。
 
 ## 后端

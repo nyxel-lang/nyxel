@@ -47,6 +47,17 @@ internal sealed class BoundExpressionStatement(SyntaxNode syntax, BoundExpressio
     public BoundExpression Expression { get; } = expression;
 }
 
+/// <summary>
+/// <c>init super(...)</c>: the first statement of an init, which builds the base part with one of the base type's
+/// inits (ADR-0013, ADR-0027). C#'s <c>: base(...)</c>.
+/// </summary>
+internal sealed class BoundInitCall(SyntaxNode syntax, MethodSymbol constructor, ImmutableArray<BoundArgument> arguments) : BoundStatement(syntax)
+{
+    public MethodSymbol Constructor { get; } = constructor;
+
+    public ImmutableArray<BoundArgument> Arguments { get; } = arguments;
+}
+
 /// <summary><c>target = value</c>; the value is already converted to the target's type.</summary>
 internal sealed class BoundAssignment(SyntaxNode syntax, BoundExpression target, BoundExpression value) : BoundStatement(syntax)
 {
@@ -266,6 +277,12 @@ internal sealed class BoundParameterAccess(SyntaxNode syntax, ParameterSymbol pa
 }
 
 internal sealed class BoundSelf(SyntaxNode syntax, NamedTypeSymbol type) : BoundExpression(syntax, type);
+
+/// <summary>
+/// <c>super</c> before a dot (ADR-0013): <c>self</c> seen as its base type, whose members are called as the base type
+/// has them, not as an override further down has them (C#'s <c>base</c>).
+/// </summary>
+internal sealed class BoundSuper(SyntaxNode syntax, NamedTypeSymbol baseType) : BoundExpression(syntax, baseType);
 
 /// <summary>A field; the receiver is null for a static field.</summary>
 internal sealed class BoundFieldAccess(SyntaxNode syntax, BoundExpression? receiver, FieldSymbol field) : BoundExpression(syntax, field.Type)

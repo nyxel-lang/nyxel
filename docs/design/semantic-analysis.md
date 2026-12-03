@@ -74,7 +74,7 @@ Symbol（Name、Kind、ContainingSymbol、Accessibility、Locations）
   - 文件那一层是 `ImportScope`：所在命名空间和外层的类型，然后是导入的命名空间、`under` 别名，再是命名空间名；两个导入都有同一个类型时报 NYX2006。
   - 类型参数等泛型做到时再加进来。
 - 不带接收者的名字只找局部变量和参数（ADR-0008），成员一律经 `self.` 或类型名。所以类型的 Binder 只提供类型参数和嵌套类型，不提供字段和方法。
-- `x.Name` 看 `x` 是什么：命名空间里找类型和子命名空间；类型上找静态成员、enum case、嵌套类型；值上找实例成员。找不到（调用时是找不到能调用的，或者自己的函数一个都不适用）再按层找扩展，类型上找 C# 14 extension 块的静态成员（ADR-0051，见“实现状态”）。
+- `x.Name` 看 `x` 是什么：命名空间里找类型和子命名空间；类型上找静态成员、enum case、嵌套类型；值上找实例成员，`super.Name` 在基类型上找（见“继承和接口”）。找不到（调用时是找不到能调用的，或者自己的函数一个都不适用）再按层找扩展，类型上找 C# 14 extension 块的静态成员（ADR-0051，见“实现状态”）。
 - 同一个名字既可能是类型也可能是值时（`Slime.Killed` 里的 `Slime`），先按值找，找不到再按类型找，同 C#。
 
 ## 类型和转换
@@ -200,8 +200,8 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - `Symbols/`：`Symbol` 和各种类型、成员；`SymbolTable` 包装 Roslyn 读出的元数据，管数组类型；源码符号在 `SourceSymbols.cs`；`SymbolDisplay` 用 Nyxel 的写法显示名字。
 - `Binding/`：`Declarer`（第 1 到 4 遍）、`ImportScope`、`MethodBinder`（第 5 遍，按语句、表达式、调用分文件）、`Conversions`、`FlowAnalysis`、绑定树的节点和打印。
 - `NyxelCompilation`：`Create`、`GetDiagnostics`、`EmitCSharp`、`Emit`。
-- 语义诊断 NYX2001 到 NYX2116（diagnostics.md“语义”）。
-- 测试：`BinderTests`、`SemanticErrorTests`、`NullSafetyTests`、`PropertyAndStructTests`、`EnumAndConstantTests`、`DataEnumTests`、`MatchTests`、`LambdaTests`、`GenericTests`、`OverloadResolutionTests`（30 个调用和 Roslyn 对照，`LambdaTests` 另有 16 个带 lambda 的，`GenericTests` 另有 48 个调用泛型函数的，`ExtensionTests` 另有 30 个调用扩展的，比较选中的函数和类型实参）、`ProgramTests`。
+- 语义诊断 NYX2001 到 NYX2140（diagnostics.md“语义”）。
+- 测试：`BinderTests`、`SemanticErrorTests`、`NullSafetyTests`、`PropertyAndStructTests`、`EnumAndConstantTests`、`DataEnumTests`、`MatchTests`、`LambdaTests`、`GenericTests`、`OverloadResolutionTests`（30 个调用和 Roslyn 对照，`LambdaTests` 另有 16 个带 lambda 的，`GenericTests` 另有 48 个调用泛型函数的，`ExtensionTests` 另有 30 个调用扩展的，比较选中的函数和类型实参）、`InheritanceTests`、`ProgramTests`。
 
 ### 空值和收窄（2026-11-06）
 
@@ -267,7 +267,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 
 ### 带数据的 enum（2026-11-12，ADR-0024、ADR-0039、ADR-0046）
 
-- **类型**：`struct enum` 的 `TypeKind` 是 `Struct`，`class enum` 的是 `Class`，同它们在 C# 里的样子，值类型、引用类型的规则（赋值复制、`T?`、null 检查）因此照常适用；`SourceNamedTypeSymbol.IsDataEnum` 标出它们，`IsDeclaredEnum` 标出四种 enum。基类同 Nyxel 的 struct 和 class。冒号后面的接口还报 NYX2001。
+- **类型**：`struct enum` 的 `TypeKind` 是 `Struct`，`class enum` 的是 `Class`，同它们在 C# 里的样子，值类型、引用类型的规则（赋值复制、`T?`、null 检查）因此照常适用；`SourceNamedTypeSymbol.IsDataEnum` 标出它们，`IsDeclaredEnum` 标出四种 enum。基类同 Nyxel 的 struct 和 class，冒号后面的接口同它们（见“继承和接口”）；不能被继承（`IsSealed`）。
 - **case**：同不带数据的 enum，是 `SourceEnumCaseSymbol`，类型是 enum 本身；不是常量（`IsConst` 只对 `TypeKind.Enum`）。带数据的 case 的数据项（`Items`）是参数符号，第 4 遍声明，规则同元组类型的元素：写默认值、`ref` 报 NYX2001，重名报 NYX2031。`struct enum` 的数据项放在值里，`CheckStructLayout` 一并查“包含自己”（NYX2079）。
 - **值**：
   - `AiState.Idle`：成员访问找到不带数据的 case，绑定成 `BoundEnumCase`（没有实参）；带数据的报 NYX2089，消息列出数据项。
@@ -277,7 +277,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - **`==`**：`class enum` 是引用类型，走引用类型的 `==`（降级出的 record 比内容）；`struct enum` 由 `ResolveStructEnumEquality` 处理，`E?` 同 `int?` 提升。一边是不带数据的 case 名时报 NYX2055（`IsEnumCase` 认 `BoundEnumCase`）。`<` 这类运算符报 NYX2021。
 - **数组**：`struct enum` 的第一个 case 不带数据时全零就是它，`new array<E>(n)` 可以；否则、以及 `class enum`，报 NYX2064（`ZeroIsValid`）。
 - **成员**：同不带数据的 enum（ADR-0029）。`self` 的类型是 enum 本身；`struct enum` 的函数同 struct 的 `self` 函数，不能改值。enum 里的 `Main` 不算程序入口，四种 enum 都一样。
-- 还没做：接口；`struct enum` 当参数的默认值（ADR-0029 留下的）；别的程序集里 Nyxel 编出的带数据 enum（读元数据时按 C# 的 union / closed 类认出来，M3）。
+- 还没做：`struct enum` 当参数的默认值（ADR-0029 留下的）；别的程序集里 Nyxel 编出的带数据 enum（读元数据时按 C# 的 union / closed 类认出来，M3）。
 
 ### match（2026-11-12，ADR-0009、ADR-0010、ADR-0024、ADR-0025、ADR-0040、ADR-0048）
 
@@ -350,9 +350,37 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - **字面量第 1 步**（ADR-0051 决策 4）：`ArgumentConversion` 的 `LiteralsFollow` 里有类型的实参也走 `KeepsValue`，所以 `weights.Contains(0.5)`、`Enumerable.Contains(weights, 0.5)` 是 `Contains<float>`。
 - 对照测试（`ExtensionTests`）在测试里编译一个 C# 库，有经典的扩展方法和 C# 14 的 extension 块；Roslyn 那边把化简成接收者形式的方法还原成静态方法（`GetConstructedReducedFrom`），块的函数换成实现它的方法比较。另有一个测试把用到块的属性、setter、静态成员、`this ref`、`?.` 的程序编译、和这个库一起在进程里运行。
 
+### 继承和接口（2026-11-15，ADR-0008、ADR-0013、ADR-0015、ADR-0029、ADR-0052）
+
+类、struct、接口、`struct enum` / `class enum` 冒号后面的类型，`virtual` / `override` / `abstract` / `sealed`，`super.` 和 `init super(...)`。Nyxel 自己声明泛型类型还没做（NYX2001）。代码在 `Declarer.Inheritance.cs`、`MethodBinder.Inheritance.cs`。
+
+- **符号**：`SourceNamedTypeSymbol` 有 `Interfaces`（`DeclaredInterfaces`）、`IsAbstract`（`abstract class` 和接口）、`IsSealed`（`sealed class`，struct 和四种 enum 也是）。struct 的基类型是 `ValueType`，同 .NET（原来是 `object`）；接口没有基类型，成员查找按接口和它继承的接口找（`LookupMembers` 原来就这样）。函数和属性的 `IsVirtual`、`IsOverride`、`IsAbstract`、`IsSealed` 读修饰符，访问器读所在属性的；接口里的实例成员是 abstract 的、公开的（不写可见性）。`OverriddenMethod` / `OverriddenProperty` 由声明那一遍找到后填上（`DeclaredOverriddenMethod`）。元数据的属性也读这几项和访问器各自的可见性。`IsAuto` 不再包括 abstract 和接口的属性：访问器没有体不等于编译器存值。
+- **第 3 遍**（`DeclareBaseList`）：绑定冒号后面的类型，查 NYX2118（class 的基类写最前、只有一个、能被继承；struct、接口、带数据的 enum 只写接口；`public` 类型的基类型也 `public`）和 NYX2120。之后 `BreakInheritanceCycles` 查环（NYX2119），在闭合环的那个类型上断开，后面沿基类型走的代码（成员查找、`AllInterfaces`、转换）才走得完。类型上的修饰符在第 1 遍查（`CheckTypeModifiers`，NYX2117）。
+- **第 4 遍**：成员的修饰符（`CheckMemberModifiers`，NYX2117、2132、2133；接口成员 NYX2117、静态成员 NYX2001），函数要不要体（`CheckBody`，NYX2130、2131），abstract 属性（NYX2131、2134）。几个 `override` 可以同名（`CheckOverrideName`），是给 .NET 基类重载了的 virtual 方法的（ADR-0011）；重写到同一个的报 NYX2033。
+- **成员都声明完以后**（`CheckInheritance`）：按基类型在前的顺序（`Depth`），每个类型：
+  - 重写（`ResolveOverride`）：沿基类型往上找第一个参数类型相同（按 .NET 看，`string` 和 `string?` 算一个，`IsSameRuntimeType`）、看得见的同名函数，同 C#；属性找同名属性。找不到 NYX2121 / 2122，不能重写 NYX2122，写法不同 NYX2123（`SignatureProblem`：参数类型完全一样、参数名一样、返回类型只能去掉引用类型最外层的 `?`），可见性不同 NYX2124。
+  - 接口（`CheckInterfacesImplemented`）：冒号后面的接口和它们继承的，去掉基类已经实现的；每个 abstract 的实例函数和属性在类型和基类型里找同名的实现，要公开、不是静态的，写法同上，struct 的 `var self` 只对接口里的 `var self`（ADR-0052 决策 5）。没有 NYX2128，写错 NYX2129（自己的成员报在写错的地方，基类的报在冒号后面的接口上）。找到的记在 `Implementations`。.NET 接口有事件、静态抽象成员、索引器的报 NYX2001。
+  - 同名（`CheckNameAgainstBaseTypes`）：不是重写、不是接口实现的成员，基类型（接口是它继承的接口）里有看得见的同名成员就报：同种的可重写成员 NYX2126（给出 `override` 的写法），其余 NYX2125。
+  - 不是 abstract 的类：基类型的 abstract 成员每个都要在下面某一层被重写（`OverriddenBelow` 沿 `OverriddenMethod` 往上比定义），没有 NYX2127。类自己有同名成员时不报，那个成员的错已经报了。
+- **默认值**（ADR-0052 决策 1）在第 5 遍之后比（`Declarer.CheckDefaultValues`，由 `NyxelCompilation.Bind` 调）：要绑定出来才知道值。重写和实现的每个参数，和对方的比有没有默认值、值是否相等（常量；`null` 和 struct 的全零都算 null，同 .NET 元数据存的）。不同报 NYX2123 / 2129。
+- **函数体**：abstract 和接口的函数没有体，不绑定（默认值照绑）。
+  - `super.Name`（`BindSuper`）：只能在 `.` 前面，在有 `self` 的函数和 `init` 里；绑成类型是基类型的 `BoundSuper`，之后同普通的接收者，成员按基类型查。abstract 的成员报 NYX2139。
+  - `init super(...)`（`BindInitStatement`）：只能是 `init` 的第一句（NYX2136），只给 class（NYX2138）；按实参在基类型的 `init` 里做重载决议，绑成 `BoundInitCall`。绑定实参时 `_initCallInProgress` 不让用 `self` 和 `super`（NYX2137）。命名 init、`init self(...)` 报 NYX2001。
+  - 没写 `init super(...)` 的 `init`、类自动有的 `init`（`CheckBaseInit`）：基类型要有能不带实参调用、这里看得见的 `init`（参数都有默认值也行），没有 NYX2135。
+  - `protected` 的实例成员经别的值用（`CheckProtectedReceiver`）：值的类型要是本类型或它的子类，同 C# 的 CS1540，否则 NYX2140。
+- **降级**见 lowering.md“继承和接口”。
+- 对照 C# 的行为用 Roslyn 确认过（重写换参数名和默认值时按静态类型取、隐藏只警告、跨层重载选子类的 `Add(object)`、`ToString` 去掉 `?`），见 ADR-0052 背景。`InheritanceTests` 在测试里编译一个 C# 库，有 abstract 基类、重载的 virtual 方法、带事件的接口；一个测试把继承它的 Nyxel 类和库一起运行，C# 调到 Nyxel 的重写。
+
 ## 已知限制
 
 和设计不同、或者还没做到的，随实现逐条消失：
+
+- 继承和接口：
+  - 命名 init、`init self(...)`、`init super.名字(...)` 报 NYX2001（ADR-0008、ADR-0027 已定，还没实现）。
+  - 实现 .NET 接口里重载了的函数（一个类型里两个同名、不写 `override` 的函数，ADR-0011 的例外）还报 NYX2033；接口的事件、索引器、静态抽象成员报 NYX2001。带 `out` / `ref` 参数的重写和实现随 `ref` 参数一起做。
+  - 函数当值（`a.G` 不加括号）时不查 `protected` 经别的值用（CS1540）。
+  - 接口函数的 `var self` 编进别的程序集要靠特性，随 M3 读 Nyxel 程序集一起做（ADR-0052 后果）。
+  - 重写 `object.Finalize` 到 Roslyn 报 CS0249，按 NYX2053 内部错误出来。
 
 - `match` 取数据时名字和数据项名是同一组、顺序却不同的警告（ADR-0024）：编译器还没有警告。
 - 比较和区间之间的覆盖关系不算（`case < 10` 之后的 `case 5` 不报到不了），见上面“覆盖”。

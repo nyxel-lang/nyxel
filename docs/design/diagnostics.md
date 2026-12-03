@@ -306,6 +306,30 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2114` | 看得见的同名扩展都不是给点前面这个值的类型的（ADR-0051，同 C# 的 CS1929）：接收者只原样、当基类或接口、装箱传进去，不转成别的数值类型，也不包装成 `T?`；要 `as` 才转得过去时，消息给出写法 | `let n: long = 5` 后 `n.Twice()`（`Twice(this int)`）：写 `(n as int).Twice()` |
 | `NYX2115` | 类型没有这个成员，没导入的命名空间里有接得住这个值的同名扩展（ADR-0051）；消息给出该加的 `import` | 没写 `import System.Linq` 就用 `list.Where(...)` |
 | `NYX2116` | 有给这个类型的同名扩展，但没有一个接受这些实参（同 NYX2013，消息里点前面的值单独说） | `list.Where(5)` |
+| `NYX2117` | 修饰符不能用在这里，消息说明原因（同 C# 的 CS0106、CS0112、CS0113、CS0238、CS0418、CS0549）：`abstract` / `sealed` 只给 class；继承相关的修饰符只给函数和属性，不给 `static` 的、不给 struct 的（`override` 除外）；`sealed` 要和 `override` 一起；接口成员不写可见性和继承相关的修饰符（ADR-0052） | `abstract struct S`、`public sealed func F(self)`、接口里的 `public func F(self)` |
+| `NYX2118` | 冒号后面的类型不能在这里（同 C# 的 CS0509、CS0527、CS0709、CS1721、CS1722、CS0644、CS0060）：class 的基类写在最前面、只有一个，不能是 sealed、static、struct、enum、函数类型或 .NET 特有的基类；struct、接口、带数据的 enum 只能写接口；`public` 类型的基类型也要是 `public` 的 | `class C : String`、`struct S : A`、`class B : IDisposable, A` |
+| `NYX2119` | 类继承自己、接口继承自己（经过别的类型也算，同 C# 的 CS0146、CS0529），报在闭合这个环的冒号后面 | `class A : B`、`class B : A` |
+| `NYX2120` | 冒号后面同一个接口写了两次（同 C# 的 CS0528） | `class C : IDisposable, IDisposable` |
+| `NYX2121` | 写了 `override`，基类型里却没有这个名字（有几个重载时：没有这些参数类型）的函数或属性（同 C# 的 CS0115） | 基类没有 `F` 时 `public override func F(self)` |
+| `NYX2122` | 要重写的成员不能重写：不是 `virtual` / `abstract` / `override`、是 `sealed` 或 `static` 的，或者不是同一种成员（同 C# 的 CS0506、CS0239、CS0505） | 重写基类的普通函数 |
+| `NYX2123` | 重写写得和被重写的不一样（ADR-0052 决策 1、2）：参数名、参数类型（`?` 也算）、默认值（有没有、值是多少）、返回类型（只能去掉最外层引用类型的 `?`）、属性的类型和访问器；消息给出基类那一行的写法 | 基类 `F(self, amount: int)`，重写写 `F(self, damage: int)` |
+| `NYX2124` | 重写的可见性和基类不一样（ADR-0015，同 C# 的 CS0507）；消息给出应写的修饰 | 基类 `protected virtual`，重写写 `public override` |
+| `NYX2125` | 和基类型看得见（`public`、`protected`）的成员同名、又不是重写（ADR-0052 决策 3）：Nyxel 不隐藏也不跨层重载；实现接口的函数除外 | 基类有 `Destroy()` 时声明 `Destroy(self, delay: float)` |
+| `NYX2126` | 和基类型能重写的同名函数或属性同名、却没写 `override`（ADR-0052 决策 3；C# 只警告 CS0114，结果是隐藏）；消息给出 `override` 的写法 | `public func ToString(self) -> string` |
+| `NYX2127` | 不是 `abstract` 的类没有重写基类型的全部 abstract 成员（同 C# 的 CS0534）；消息列出缺的，写法照抄 | 继承 `abstract func F(self)` 却没写 `override func F` |
+| `NYX2128` | 没实现冒号后面的接口（和它继承的接口）的全部函数和属性（同 C# 的 CS0535）；消息列出缺的 | `class C : IDisposable` 没有 `Dispose` |
+| `NYX2129` | 实现接口的成员写得和接口的不一样（ADR-0052）：不是 `public`、是 `static`、参数名和类型、默认值、返回类型、属性的类型和访问器，或者接口写的是 `self`、struct 却用 `var self` 实现 | 接口 `F(self, x: int)`，实现写 `F(self, y: int)` |
+| `NYX2130` | 函数没有函数体，又不是 `abstract`、不在接口里（同 C# 的 CS0501） | class 里的 `public func F(self)` |
+| `NYX2131` | `abstract` 的函数或属性写了函数体或初始值（同 C# 的 CS0500） | `public abstract func F(self) { }` |
+| `NYX2132` | 不是 `abstract` 的类里有 `abstract` 成员（同 C# 的 CS0513）；消息给出 `abstract class` 的写法 | `class C` 里的 `public abstract func F(self)` |
+| `NYX2133` | `virtual` / `abstract` 的成员是私有的（Nyxel 的成员默认私有，同 C# 的 CS0621）；消息给出 `public` / `protected` 的写法 | `virtual func F(self) { }` |
+| `NYX2134` | 接口里写了字段、`init` 或者有初始值的属性（ADR-0052 决策 4） | `interface I { let x: int = 0 }` |
+| `NYX2135` | 类的 `init` 没以 `init super(...)` 开头（或者类没写 `init`），基类型却没有能不带实参调用的 `init`（ADR-0013，同 C# 的 CS7036） | 基类只有 `init(x: int)`，子类的 `init() { }` |
+| `NYX2136` | `init super(...)` / `init self(...)` 不是 `init` 的第一句（ADR-0013） | `init` 里先写了 `let y = 1` |
+| `NYX2137` | `init super(...)` 的实参里用了 `self` 或 `super`（同 C# 的 CS0027：对象还没建好） | `init super(x = self.y)` |
+| `NYX2138` | `super` 不能用在这里：只能写在 `.` 前面，在类或 struct 有 `self` 的函数和 `init` 里；`init super(...)` 只给 class | `let s = super`、struct 里的 `init super()` |
+| `NYX2139` | `super.` 后面是 abstract 的成员（同 C# 的 CS0205） | 重写 `abstract func F` 时写 `super.F()` |
+| `NYX2140` | 经别的值用基类的 `protected` 实例成员（同 C# 的 CS1540）：只能经 `self`、`super`，或者本类型（和它的子类）的值 | 在 `B : A` 里写 `a.x`，`a` 是 `A` |
 
 ## 不在语法阶段报的
 

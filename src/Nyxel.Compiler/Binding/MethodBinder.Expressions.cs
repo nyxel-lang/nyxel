@@ -33,7 +33,14 @@ internal sealed partial class MethodBinder
                 return BindInterpolatedString(interpolated);
             case IdentifierNameSyntax name:
                 return BindName(name);
+            case InstanceExpressionSyntax { Kind: SyntaxKind.SuperExpression } super:
+                return BindSuper(super);
             case InstanceExpressionSyntax { Kind: SyntaxKind.SelfExpression } self:
+                if (_initCallInProgress is { } initCall)
+                {
+                    Report(DiagnosticDescriptors.SelfInInitCall, self, initCall, "self");
+                    return Bad(self);
+                }
                 if (!HasSelf)
                 {
                     Report(DiagnosticDescriptors.SelfNotAvailable, self);
@@ -558,7 +565,8 @@ internal sealed partial class MethodBinder
             return Bad(syntax, receiver);
         }
         var member = members[0];
-        if (!CheckAccessible(member, syntax.Name))
+        if (!CheckAccessible(member, syntax.Name)
+            || (!onType && (!CheckProtectedReceiver(member, receiver, syntax.Name) || !CheckNotAbstractThroughSuper(member, receiver, syntax.Name))))
         {
             return Bad(syntax, receiver);
         }
@@ -683,18 +691,6 @@ internal sealed partial class MethodBinder
             Accessibility.Protected => DerivesFrom(_containingType, owner),
             _ => true,
         };
-
-        static bool DerivesFrom(NamedTypeSymbol type, NamedTypeSymbol? baseType)
-        {
-            for (NamedTypeSymbol? current = type; current != null; current = current.BaseType)
-            {
-                if (ReferenceEquals(current.OriginalDefinition, baseType))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
     }
 
     // Operators ------------------------------------------------------------------------------------------------

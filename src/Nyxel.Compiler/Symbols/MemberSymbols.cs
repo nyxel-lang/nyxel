@@ -86,6 +86,9 @@ public abstract class MethodSymbol : Symbol
 
     public virtual bool IsOverride => false;
 
+    /// <summary>A <c>sealed override</c>: types further down can't override it again.</summary>
+    public virtual bool IsSealed => false;
+
     public virtual bool IsAsync => false;
 
     /// <summary>
@@ -165,6 +168,18 @@ public abstract class PropertySymbol : Symbol
 
     /// <summary><see cref="RefKind.Ref"/> or <see cref="RefKind.In"/> for a C# indexer that returns <c>ref</c> or <c>ref readonly</c> (<c>Span&lt;T&gt;</c>).</summary>
     public virtual RefKind ReturnRefKind => RefKind.None;
+
+    public virtual bool IsAbstract => false;
+
+    public virtual bool IsVirtual => false;
+
+    public virtual bool IsOverride => false;
+
+    /// <summary>A <c>sealed override</c>: types further down can't override it again.</summary>
+    public virtual bool IsSealed => false;
+
+    /// <summary>The property this one overrides, as its definition.</summary>
+    public virtual PropertySymbol? OverriddenProperty => null;
 
     public virtual PropertySymbol OriginalDefinition => this;
 }
@@ -283,6 +298,8 @@ internal sealed class SubstitutedMethodSymbol(MethodSymbol original, NamedTypeSy
 
     public override bool IsOverride => original.IsOverride;
 
+    public override bool IsSealed => original.IsSealed;
+
     public override bool IsReadOnly => original.IsReadOnly;
 
     public override RefKind ReturnRefKind => original.ReturnRefKind;
@@ -346,6 +363,8 @@ internal sealed class ConstructedMethodSymbol : MethodSymbol
     public override bool IsVirtual => _constructedFrom.IsVirtual;
 
     public override bool IsOverride => _constructedFrom.IsOverride;
+
+    public override bool IsSealed => _constructedFrom.IsSealed;
 
     public override bool IsAsync => _constructedFrom.IsAsync;
 
@@ -416,6 +435,16 @@ internal sealed class SubstitutedPropertySymbol(PropertySymbol original, NamedTy
     public override Accessibility SetterAccessibility => original.SetterAccessibility;
 
     public override RefKind ReturnRefKind => original.ReturnRefKind;
+
+    public override bool IsAbstract => original.IsAbstract;
+
+    public override bool IsVirtual => original.IsVirtual;
+
+    public override bool IsOverride => original.IsOverride;
+
+    public override bool IsSealed => original.IsSealed;
+
+    public override PropertySymbol? OverriddenProperty => original.OverriddenProperty;
 
     public override PropertySymbol OriginalDefinition => original.OriginalDefinition;
 }

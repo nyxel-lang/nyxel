@@ -7,9 +7,16 @@ using SpecialType = Microsoft.CodeAnalysis.SpecialType;
 namespace Nyxel.Compiler.Binding;
 
 /// <summary>The program after the declaration passes: its types with their members, and the scope of each file.</summary>
-internal sealed class DeclaredProgram(ImmutableArray<SourceNamedTypeSymbol> types, ImmutableDictionary<SyntaxTree, ImportScope> scopes, SourceMethodSymbol? entryPoint)
+internal sealed class DeclaredProgram(
+    ImmutableArray<SourceNamedTypeSymbol> types,
+    ImmutableDictionary<SyntaxTree, ImportScope> scopes,
+    SourceMethodSymbol? entryPoint,
+    IReadOnlyDictionary<Symbol, List<Symbol>> implementations)
 {
     public ImmutableArray<SourceNamedTypeSymbol> Types => types;
+
+    /// <summary>The interface members each function and property implements (ADR-0052).</summary>
+    public IReadOnlyDictionary<Symbol, List<Symbol>> Implementations => implementations;
 
     public ImmutableDictionary<SyntaxTree, ImportScope> Scopes => scopes;
 
@@ -20,7 +27,7 @@ internal sealed class DeclaredProgram(ImmutableArray<SourceNamedTypeSymbol> type
 /// Passes 1 to 4 of docs/design/semantic-analysis.md: types, imports, base types, member signatures. Function bodies
 /// are bound afterwards, each on its own.
 /// </summary>
-internal sealed class Declarer(BinderContext context)
+internal sealed partial class Declarer(BinderContext context)
 {
     private readonly List<SourceNamedTypeSymbol> _types = [];
 
@@ -39,6 +46,7 @@ internal sealed class Declarer(BinderContext context)
         {
             DeclareBaseType(type);
         }
+        BreakInheritanceCycles();
         foreach (var type in _types)
         {
             DeclareMembers(type, scopes[type.SyntaxTree]);
@@ -52,8 +60,9 @@ internal sealed class Declarer(BinderContext context)
         {
             CheckCaseValues(type);
         }
+        CheckInheritance();
         var entryPoint = needsEntryPoint ? FindEntryPoint() : null;
-        return new DeclaredProgram([.. _types], scopes.ToImmutable(), entryPoint);
+        return new DeclaredProgram([.. _types], scopes.ToImmutable(), entryPoint, _implementations);
     }
 
     private NamespaceSymbol DeclareNamespace(SyntaxTree tree)
@@ -82,7 +91,7 @@ internal sealed class Declarer(BinderContext context)
         {
             switch (member)
             {
-                case TypeDeclarationSyntax { Kind: SyntaxKind.ClassDeclaration or SyntaxKind.StructDeclaration } declaration:
+                case TypeDeclarationSyntax { Kind: SyntaxKind.ClassDeclaration or SyntaxKind.StructDeclaration or SyntaxKind.InterfaceDeclaration } declaration:
                     if (declaration.TypeParameterList is { } typeParameters)
                     {
                         context.Report(DiagnosticDescriptors.NotSupportedYet, tree, typeParameters, "A generic type");
@@ -116,6 +125,7 @@ internal sealed class Declarer(BinderContext context)
         var type = new SourceNamedTypeSymbol(declaration, tree, ns);
         ns.AddType(type);
         _types.Add(type);
+        CheckTypeModifiers(type);
     }
 
     private void DeclareBaseType(SourceNamedTypeSymbol type)
@@ -131,17 +141,14 @@ internal sealed class Declarer(BinderContext context)
             type.DeclaredEnumUnderlyingType = underlying is not null && Conversions.IsWholeNumber(underlying.SpecialType) ? underlying : context.Int;
             return;
         }
-        if (type.BaseList is { } baseList)
-        {
-            context.Report(DiagnosticDescriptors.NotSupportedYet, type.SyntaxTree, baseList, "Inheritance and interfaces");
-        }
-        type.DeclaredBaseType = context.GetSpecialType(SpecialType.System_Object);
+        DeclareBaseList(type);
     }
 
     private void DeclareMembers(SourceNamedTypeSymbol type, ImportScope scope)
     {
         var tree = type.SyntaxTree;
         var names = new HashSet<string>();
+        var overrideNames = new HashSet<string>();
         var hasInit = false;
         var isEnum = type.IsDeclaredEnum;
         if (type.Syntax is EnumDeclarationSyntax enumeration)
@@ -158,6 +165,7 @@ internal sealed class Declarer(BinderContext context)
                 }
             }
         }
+        var isInterface = type.TypeKind == TypeKind.Interface;
         foreach (var member in type.MemberSyntaxes)
         {
             // An enum's 'protected' was reported by the parser (NYX1207).
@@ -165,8 +173,15 @@ internal sealed class Declarer(BinderContext context)
             {
                 CheckNotProtected(tree, member.Modifiers);
             }
+            if (!isEnum)
+            {
+                CheckMemberModifiers(type, member);
+            }
             switch (member)
             {
+                case FieldDeclarationSyntax or InitDeclarationSyntax when isInterface:
+                    context.Report(DiagnosticDescriptors.InterfaceMemberKind, tree, DeclarationKeyword(member), member is InitDeclarationSyntax ? "an init" : "a field");
+                    break;
                 case PropertyDeclarationSyntax property when !property.Identifier.IsMissing:
                     if (isEnum && property.AccessorList.Accessors.FirstOrDefault(a => a.Kind == SyntaxKind.SetAccessorDeclaration) is { } setter)
                     {
@@ -190,7 +205,10 @@ internal sealed class Declarer(BinderContext context)
                     }
                     break;
                 case FunctionDeclarationSyntax function when !function.Identifier.IsMissing:
-                    if (CheckName(function.Identifier))
+                    // A .NET base type's virtual functions may be overloaded; each can be overridden (ADR-0011), and
+                    // two overrides of the same one are reported with the overrides.
+                    var isOverride = function.Modifiers.Any(m => m.Kind == SyntaxKind.OverrideKeyword);
+                    if (isOverride ? CheckOverrideName(function.Identifier) : CheckName(function.Identifier))
                     {
                         type.AddMember(DeclareFunction(type, function, scope));
                     }
@@ -217,7 +235,7 @@ internal sealed class Declarer(BinderContext context)
             }
         }
 
-        if (!hasInit && !isEnum)
+        if (!hasInit && !isEnum && !isInterface)
         {
             // A class without an init gets a public one without parameters, if every field has a value (ADR-0013).
             type.AddMember(new SourceMethodSymbol(type, null, MethodSymbol.ConstructorName, MethodKind.Constructor, isStatic: false)
@@ -250,6 +268,21 @@ internal sealed class Declarer(BinderContext context)
             context.Report(DiagnosticDescriptors.DuplicateMemberName, tree, identifier, identifier.Text, type.Name);
             return false;
         }
+
+        // Several overrides may share a name, one per overload of the base type's function; nothing else may.
+        bool CheckOverrideName(SyntaxToken identifier)
+        {
+            if (overrideNames.Contains(identifier.Text))
+            {
+                return true;
+            }
+            if (!CheckName(identifier))
+            {
+                return false;
+            }
+            overrideNames.Add(identifier.Text);
+            return true;
+        }
     }
 
     private SourceMethodSymbol DeclareFunction(SourceNamedTypeSymbol type, FunctionDeclarationSyntax syntax, ImportScope scope)
@@ -270,15 +303,11 @@ internal sealed class Declarer(BinderContext context)
         {
             context.Report(DiagnosticDescriptors.NotSupportedYet, tree, typeParameters, "A generic function");
         }
-        foreach (var modifier in syntax.Modifiers.Where(m => m.Kind is SyntaxKind.AsyncKeyword or SyntaxKind.VirtualKeyword
-            or SyntaxKind.OverrideKeyword or SyntaxKind.AbstractKeyword or SyntaxKind.SealedKeyword))
+        if (syntax.Modifiers.FirstOrDefault(m => m.Kind == SyntaxKind.AsyncKeyword) is { } asyncKeyword)
         {
-            context.Report(DiagnosticDescriptors.NotSupportedYet, tree, modifier, $"'{modifier.Text}'");
+            context.Report(DiagnosticDescriptors.NotSupportedYet, tree, asyncKeyword, "'async'");
         }
-        if (syntax.Body is null && syntax.ExpressionBody is null)
-        {
-            context.Report(DiagnosticDescriptors.NotSupportedYet, tree, syntax.Identifier, "A function without a body");
-        }
+        CheckBody(type, method);
         method.DeclaredParameters = DeclareParameters(method, parameters.Skip(self is null ? 0 : 1), scope);
         method.DeclaredReturnType = syntax.ReturnType is { } returnType ? scope.BindType(returnType.Type) : context.Void;
         return method;
@@ -293,11 +322,6 @@ internal sealed class Declarer(BinderContext context)
         var tree = type.SyntaxTree;
         var propertyType = scope.BindType(syntax.TypeAnnotation.Type);
         var property = new SourcePropertySymbol(type, syntax, propertyType);
-        foreach (var modifier in syntax.Modifiers.Where(m => m.Kind is SyntaxKind.VirtualKeyword or SyntaxKind.OverrideKeyword
-            or SyntaxKind.AbstractKeyword or SyntaxKind.SealedKeyword))
-        {
-            context.Report(DiagnosticDescriptors.NotSupportedYet, tree, modifier, $"'{modifier.Text}'");
-        }
 
         var accessors = syntax.AccessorList.Accessors;
         var withBodies = accessors.Count(a => a.Body is not null || a.ExpressionBody is not null);
@@ -305,7 +329,11 @@ internal sealed class Declarer(BinderContext context)
         {
             context.Report(DiagnosticDescriptors.AccessorBodiesMixed, tree, syntax.Identifier, property.Name);
         }
-        if (withBodies > 0 && syntax.Initializer is { } initializer)
+        if (property.IsAbstract)
+        {
+            CheckAbstractProperty(type, property, withBodies > 0);
+        }
+        else if (withBodies > 0 && syntax.Initializer is { } initializer)
         {
             context.Report(DiagnosticDescriptors.ComputedPropertyInitializer, tree, initializer, property.Name);
         }

@@ -508,7 +508,7 @@ let d = Slime.Distance(a, b)        // 静态函数通过类型名调用
 - 返回值必须写 `return`（ADR-0007）。
 - 命名实参写 `名字 = 值`，写不写由调用者决定，混用规则同 C#（ADR-0011）：`self.Spawn(kind = EnemyKind.Slime, count = 3)`。
 - 默认参数 `count: int = 1`，规则同 C#。
-- 自己声明的函数不能重载（同一类型里不能同名）；`override` / 实现 .NET 里本来就重载的方法除外。运算符和转换按操作数类型可以写几个（ADR-0030）。
+- 自己声明的函数不能重载（同一类型里不能同名，和基类看得见的成员也不能同名，ADR-0052）；`override` / 实现 .NET 里本来就重载的方法除外。运算符和转换按操作数类型可以写几个（ADR-0030）。
 - 函数体可以是块，也可以是 `= 表达式`（ADR-0012）：`public func IsDead(self) -> bool = self.hp <= 0`。赋值不能作为表达式体。
 
 ### out / ref 参数（ADR-0015）
@@ -724,6 +724,55 @@ public class Slime : Behaviour, IDamageable {
 - 继承和实现接口写在 `:` 后面。`virtual` / `override` / `abstract` / `sealed` 的用词和含义同 C#。
 - 接口名以 `I` 开头。接口成员不写可见性，默认公开（同 C#）；实现它的成员要写 `public`。
 - 类型默认只在本程序集可见，给其他程序集用写 `public`。
+
+### 重写（ADR-0008、ADR-0015、ADR-0052）
+
+```nyxel
+class Enemy {
+    public virtual func TakeDamage(self, amount: int, critical: bool = false) { ... }
+    protected virtual func OnDeath(self) { }
+}
+
+class Slime : Enemy {
+    public override func TakeDamage(self, amount: int, critical: bool = false) {   // 照抄基类的参数
+        super.TakeDamage(amount = amount, critical = critical)
+    }
+    protected override func OnDeath(self) { ... }                                  // 可见性同基类
+    public override func ToString(self) -> string = "slime"                        // object 的是 string?，可以去掉 ?
+}
+```
+
+- 重写的参数列表照抄基类的（ADR-0052）：参数名一样，默认值也写得一样，基类没有默认值的不能加；`out` / `ref` / `in` 也一样。所以同一个函数经哪种类型的变量调用，带名字的实参、省略的实参都一样。实现接口的函数照抄接口的。
+- 类型和基类的完全一样，`?` 也算；只有返回类型可以去掉最外层引用类型的 `?`（重写的承诺得更多；`int?` 是另一个 .NET 类型，不行），属性没有 `set` 时同样。经子类调用按子类写的类型：`slime.ToString()` 是 `string`，经 `object` 调用是 `string?`。返回类型不能换成子类。
+- 可见性和基类一致（ADR-0015）：基类是 `protected virtual` 就写 `protected override`。
+- 子类不能声明和基类成员同名的成员，`override` 除外（ADR-0052）：忘写 `override` 的 `func Update` 是编译错误（C# 只警告，结果是引擎永远调不到它）；参数不同的同名函数、同名的字段和属性也是，诊断提示换个名字。只算子类看得见的（`public`、`protected`），基类的私有成员不算。
+- .NET 基类里本来就重载了的 virtual 方法，可以各自 `override`（ADR-0011）。实现接口的函数可以和基类的成员同名，名字是接口定的：`IEquatable<Slime>` 的 `Equals(self, other: Slime?)` 和 `object` 的 `Equals`。
+- 不写 `init super(...)` 的 `init`（和类自动有的 `init`）调用基类不带实参的 `init`，基类没有就是编译错误（ADR-0013，见“基类与 super”）。
+
+### 接口（ADR-0008、ADR-0052）
+
+```nyxel
+public interface IDescribable {
+    func Describe(self) -> string
+    property Name: string { get }
+}
+
+interface ICooldown {
+    func Ready(self) -> bool
+    func Tick(var self, dt: float)          // struct 的实现可以改自己
+}
+
+struct Cooldown : ICooldown {
+    var left: float = 0
+    public func Ready(self) -> bool = self.left <= 0
+    public func Tick(var self, dt: float) { self.left -= dt }
+}
+```
+
+- 接口里写不带体的实例函数和属性（访问器不带体）；接口可以继承接口（`interface ILabel : IDescribable`）。
+- 接口函数写 `self` 表示实现不会改自己，写 `var self` 表示 struct 的实现可以改自己（同 Swift 的 `mutating`）：struct 只有对着接口里的 `var self` 才能用 `var self` 实现；class 照常写 `self`。接口类型的值是引用（struct 当接口用时装箱），`let c: ICooldown = cooldown` 之后 `c.Tick(dt)` 改的是装箱出来的对象，`let` 也能调。.NET 的接口没有这个标记，struct 用哪种实现都行，同 C#。
+- 签名一样的同名成员，一个函数同时实现几个接口的，同 C#。
+- 待定（ADR-0052）：带体的函数（C# 8 的默认实现）、静态成员（含 `static abstract`）、显式实现（C# 的 `string IC.Value()`）；现在写了是编译错误。没有显式实现，两个接口有同名、签名不同的成员时没法同时实现，`IEnumerable<T>` 暂时实现不了。协变返回类型（`Clone() -> Cat`）也是待定。
 
 ### enum
 

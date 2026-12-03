@@ -8,6 +8,7 @@ internal static class BoundNodeExtensions
         BoundBlock block => block.Statements,
         BoundLocalDeclaration declaration => Of(declaration.Initializer),
         BoundExpressionStatement statement => Of(statement.Expression),
+        BoundInitCall initCall => initCall.Arguments.Select(a => a.Value),
         BoundAssignment assignment => Of(assignment.Target, assignment.Value),
         BoundCompoundAssignment compound => Of(compound.Target, compound.Value),
         BoundIf ifStatement => Of(ifStatement.Condition, ifStatement.Then, ifStatement.Else),

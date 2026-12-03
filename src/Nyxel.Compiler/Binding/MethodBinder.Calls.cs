@@ -141,7 +141,8 @@ internal sealed partial class MethodBinder
             return Bad(syntax);
         }
         var name = (syntax.Expression as MemberAccessExpressionSyntax)?.Name ?? (SyntaxNode)syntax.Expression;
-        if (!CheckAccessible(method, name))
+        if (!CheckAccessible(method, name) || (!method.IsStatic
+            && (!CheckProtectedReceiver(method, group.Receiver, name) || !CheckNotAbstractThroughSuper(method, group.Receiver, name))))
         {
             return Bad(syntax);
         }
