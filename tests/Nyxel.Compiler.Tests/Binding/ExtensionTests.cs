@@ -18,6 +18,7 @@ namespace Nyxel.Compiler.Tests.Binding;
 /// written in Nyxel and in C# must choose the same function with the same type arguments as Roslyn; a literal that
 /// follows a typed argument through a reference conversion is compared with C# that writes the suffix.
 /// </summary>
+[Collection(nameof(ConsoleCollection))]
 public class ExtensionTests
 {
     [Theory]

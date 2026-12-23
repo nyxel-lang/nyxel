@@ -9,6 +9,10 @@ using NyxelSyntaxTree = Nyxel.Compiler.Syntax.SyntaxTree;
 
 namespace Nyxel.Compiler.Tests;
 
+/// <summary>
+/// Tests that run a program and read what it prints: they replace <c>Console.Out</c>, which the whole process shares, so
+/// they can't run beside each other. Every test class that calls <c>Console.SetOut</c> belongs here.
+/// </summary>
 [CollectionDefinition(nameof(ConsoleCollection), DisableParallelization = true)]
 public class ConsoleCollection;
 

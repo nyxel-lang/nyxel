@@ -14,6 +14,7 @@ namespace Nyxel.Compiler.Tests.Binding;
 /// how a member is inherited, overrides written as what they override, no member named like a base type's, abstract
 /// members and interfaces implemented, <c>super</c> and <c>init super(...)</c>.
 /// </summary>
+[Collection(nameof(ConsoleCollection))]
 public class InheritanceTests
 {
     [Theory]
