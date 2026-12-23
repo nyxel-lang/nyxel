@@ -630,8 +630,8 @@ public static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor NeverNull =
         Error("NYX2063", "A value of type '{0}' is never null, so '{1}' has nothing to check.");
 
-    public static readonly DiagnosticDescriptor ArrayElementsStartNull =
-        Error("NYX2064", "'new {0}(...)' would start every element as null, which '{1}' doesn't allow; make the elements '{1}?', or give each one with 'element = func(i) = ...'.");
+    public static readonly DiagnosticDescriptor ArrayElementsStartInvalid =
+        Error("NYX2064", "'new {0}(...)' would start every element as {1}; {2}give each one with 'element = func(i) = ...'.");
 
     public static readonly DiagnosticDescriptor NotException =
         Error("NYX2065", "'throw' needs an exception, and '{0}' isn't an 'Exception'.");
@@ -911,6 +911,12 @@ public static class DiagnosticDescriptors
 
     public static readonly DiagnosticDescriptor StructSelfBeforeFieldsSet =
         Error("NYX2157", "'self' can't be used as a value while this 'init' still has to set {0}: '{1}' is a struct, so this is a copy, and what is set later wouldn't be in it.");
+
+    public static readonly DiagnosticDescriptor GivesInvalidZeros =
+        Error("NYX2158", "'{0}' gives {1}all zeros when there is nothing to give, and that {2}; {3}.");
+
+    public static readonly DiagnosticDescriptor NewIsInvalidZeros =
+        Error("NYX2159", "'new {0}()' is all zeros, and that isn't a valid '{0}': {1}; give it its values.");
 
     private static DiagnosticDescriptor Error(string id, string messageFormat) =>
         new(id, DiagnosticSeverity.Error, messageFormat);

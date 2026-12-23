@@ -11,7 +11,7 @@
 - 格式检查：`"/c/Program Files/dotnet/dotnet.exe" format Nyxel.slnx --verify-no-changes`，和 CI 的一样，`--test` 最后会跑（放在最后，格式不过时测试结果照样先打印出来）。不过时会列出文件和行（`error WHITESPACE` 之类），去掉 `--verify-no-changes` 跑一次就改好，看 diff 再提交。单独跑这一条大约 12 秒。
 - 警告即错误（Directory.Build.props 的 `TreatWarningsAsErrors`）。
 - 只跑一部分测试（xUnit，按类名或方法名过滤）：`"/c/Program Files/dotnet/dotnet.exe" test tests/Nyxel.Compiler.Tests --filter "FullyQualifiedName~MatchTests"`。
-- 本机 dotnet 的输出是中文（跟随 UI 语言）：`dotnet test` 的结果行是“已通过! - 失败: 0，通过: N”，grep 用“通过 / 失败”。`--test` 的测试数是 Nyxel.Cli.Tests 加 Nyxel.Compiler.Tests 两个数。
+- 本机 dotnet 的输出是中文（跟随 UI 语言）：`dotnet test` 的结果行是“已通过! - 失败: 0，通过: N”，grep 用“通过 / 失败 / 中止”，并看退出码：测试进程崩溃（比如栈溢出）时，结果行照样是“已通过! - 失败: 0”，只是数目少了，另有一行“测试运行已中止”。`--test` 的测试数是 Nyxel.Cli.Tests 加 Nyxel.Compiler.Tests 两个数。
 - 构建产物都在 build/（`UseArtifactsOutput`）：build/dotnet/bin/<项目>/debug/（Release 是 release/），NuGet 包在 build/packages。不要在源码树留 bin/obj。
 - 临时文件放 build/tmp/：探针、补丁脚本、日志、提交消息（build/tmp/COMMIT_MSG.txt）、整理合并时切状态用的 worktree（build/tmp/wt/）。build/ 根目录只放构建产物。
 

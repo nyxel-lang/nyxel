@@ -229,7 +229,7 @@ internal sealed class InitAnalysis
     }
 
     /// <summary>The field or auto property that <c>self.member = value</c> sets; null for any other target.</summary>
-    private static Symbol? StoredMember(BoundExpression target) => target switch
+    internal static Symbol? StoredMember(BoundExpression target) => target switch
     {
         BoundFieldAccess { Receiver: { } receiver } field when IsSelf(receiver) => field.Field.OriginalDefinition,
         BoundPropertyAccess { Receiver: { } receiver } property when IsSelf(receiver) =>

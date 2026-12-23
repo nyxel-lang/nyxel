@@ -60,12 +60,13 @@ internal sealed partial class Declarer(BinderContext context)
             DeclareExtendedType(extension, scopes[extension.SyntaxTree]);
         }
         BreakInheritanceCycles();
-        // The types written so far are checked against the constraints now that every type has its own.
-        context.ConstraintsDeclared();
         foreach (var type in _types.Concat(_extensions))
         {
             DeclareMembers(type, scopes[type.SyntaxTree]);
         }
+        // The types written so far are checked against the constraints: new() asks for the inits of the type arguments,
+        // unmanaged for their fields.
+        context.MembersDeclared();
         CheckExtensions();
         foreach (var type in _types.Where(t => t.TypeKind == TypeKind.Struct))
         {
@@ -354,10 +355,7 @@ internal sealed partial class Declarer(BinderContext context)
         var methodScope = scope.WithTypeParameters(method.TypeParameters);
         if (!method.TypeParameters.IsEmpty)
         {
-            // A constraint may name another type parameter of the function, whose constraints come with it.
-            context.DeferConstraintChecks();
             DeclareConstraints(method.TypeParameters, methodScope, tree, isPublic: type.Accessibility == Accessibility.Public && method.Accessibility is Accessibility.Public or Accessibility.Protected);
-            context.ConstraintsDeclared();
         }
         method.DeclaredParameters = DeclareParameters(method, parameters.Skip(self is null ? 0 : 1), methodScope);
         method.DeclaredReturnType = syntax.ReturnType is { } returnType ? methodScope.BindType(returnType.Type) : context.Void;
@@ -482,7 +480,7 @@ internal sealed partial class Declarer(BinderContext context)
 
     /// <summary>
     /// A struct holds its fields in place, so it can't contain itself, directly or through other structs (C#'s
-    /// CS0523). <c>S?</c> of a struct contains an <c>S</c> too.
+    /// CS0523). <c>S?</c> of a struct contains an <c>S</c> too, and so does a <c>KeyValuePair&lt;int, S&gt;</c>.
     /// </summary>
     private void CheckStructLayout(SourceNamedTypeSymbol type)
     {
@@ -498,6 +496,11 @@ internal sealed partial class Declarer(BinderContext context)
         static bool Contains(TypeSymbol memberType, SourceNamedTypeSymbol target, HashSet<SourceNamedTypeSymbol> visited)
         {
             var stored = memberType is NullableTypeSymbol { UnderlyingType.IsValueType: true } nullable ? nullable.UnderlyingType : memberType;
+            // A C# struct may hold its type arguments: KeyValuePair<int, S>.
+            if (stored is ConstructedNamedTypeSymbol { TypeKind: TypeKind.Struct, OriginalDefinition: MetadataNamedTypeSymbol definition } constructed)
+            {
+                return definition.StoredTypeArguments.Any(t => Contains(constructed.TypeMap.Substitute(t), target, visited));
+            }
             if (stored is not NamedTypeSymbol { OriginalDefinition: SourceNamedTypeSymbol { TypeKind: TypeKind.Struct } structType })
             {
                 return false;

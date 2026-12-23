@@ -236,7 +236,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
   - 自动属性的值同字段：没有初始值时按字段的规则报 NYX2049 / 2050（`InitAnalysis` 把 `self.P = ...` 也算进去）；只有 `get` 的在本类型的 `init` 里经 `self.` 能赋值，别处报 NYX2029。
   - 访问器上窄一些的可见性：`PropertySymbol.GetterAccessibility` / `SetterAccessibility`，读的时候和赋值的时候分别查（`IsAccessibleHere`），用不了时报 NYX2030 / 2029。元数据的属性照旧只看 public / protected 的访问器。
   - 计算属性的访问器在第 5 遍和函数一样绑定（`NyxelCompilation.MethodsWithBodies`），getter 要每条路径都 `return`；自动属性的初始值和字段的一起绑定（`BoundProgram.Initializers` 按符号存）。
-- **struct**：第 1 遍和 class 一起声明。第 4 遍查 `protected`（NYX2077）、class 的 `var self`（NYX2078）、struct 直接或经别的 struct 包含自己（NYX2079，`S?` 也算）。`new S()` 只对 C# 的 struct 是全零；Nyxel 的 struct 声明了带参数的 `init` 就要经过它，没有不带参数的重载时报 NYX2013。
+- **struct**：第 1 遍和 class 一起声明。第 4 遍查 `protected`（NYX2077）、class 的 `var self`（NYX2078）、struct 直接或经别的 struct 包含自己（NYX2079，`S?`、`KeyValuePair<int, S>` 也算）。`new S()` 只对 C# 的 struct 是全零；Nyxel 的 struct 声明了带参数的 `init` 就要经过它，没有不带参数的重载时报 NYX2013。
 - **能不能改**（ADR-0032 决策 1 的表，`MethodBinder.Structs.cs`）：`WhyCantChange` 把一个 struct 的值分成存储、只读的存储、副本，并找出决定它的那一段（`let` 局部变量、参数、`for` 的变量、`self`、`let` 字段，或者给出副本的属性、索引器、调用）。
   - 给字段或属性赋值（含复合赋值、`??=`）、调用 Nyxel 的 `var self` 函数时，接收者是 struct 就查它；只读的报 NYX2081，副本报 NYX2080，消息说明是哪一段、为什么、怎么改。class 的值不查：改的是对象。
   - 字段访问沿着接收者往外找：class 的字段是存储，struct 的字段跟着所在的 struct。数组元素是存储；返回 `ref` 的索引器和函数（`Span<T>`）是存储，`ref readonly` 是只读（读元数据的 `ReturnRefKind`）。
@@ -280,7 +280,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
   - `hit.Amount`：找不到成员时，名字是某个 case 的数据项就报 NYX2090，给出 `match` 的写法（数据项名转成 camelCase 当局部变量名，`Naming.CamelCase`）。
 - **`is`**：`CaseNamedBy` 认 `struct enum` / `class enum` 的 case，绑定成 `BoundIsCase`，同普通 enum。`static let` 的值不是常量，写在 `is` 后面照旧报 NYX2082。
 - **`==`**：`class enum` 是引用类型，走引用类型的 `==`（降级出的 record 比内容）；`struct enum` 由 `ResolveStructEnumEquality` 处理，`E?` 同 `int?` 提升。一边是不带数据的 case 名时报 NYX2055（`IsEnumCase` 认 `BoundEnumCase`）。`<` 这类运算符报 NYX2021。
-- **数组**：`struct enum` 的第一个 case 不带数据时全零就是它，`new array<E>(n)` 可以；否则、以及 `class enum`，报 NYX2064（`ZeroIsValid`）。
+- **数组**：`struct enum` 的第一个 case 不带数据时全零就是它，`new array<E>(n)` 可以；否则、以及 `class enum`，报 NYX2064（`ZeroValues`，见“全零的值”）。
 - **成员**：同不带数据的 enum（ADR-0029）。`self` 的类型是 enum 本身；`struct enum` 的函数同 struct 的 `self` 函数，不能改值。enum 里的 `Main` 不算程序入口，四种 enum 都一样。
 - 还没做：`struct enum` 当参数的默认值（ADR-0029 留下的）；别的程序集里 Nyxel 编出的带数据 enum（读元数据时按 C# 的 union / closed 类认出来，M3）。
 
@@ -385,7 +385,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
   - `BaseType`：C# 的 effective base class，基类约束、约束到的类型参数的基类，否则 `ValueType`（struct）或 `object`。`Interfaces` 是接口约束和约束到的类型参数的接口。所以成员查找、转换、`AllInterfaces` 不用为类型参数另写一套。
   - `AllowsNullableArgument`（源码的：没有排除 null 的约束）和 `MayBeNull`（源码的类型参数才有：值可能是 null）。
 - **泛型类型**：第 1 遍和类型一起声明类型参数（`DeclareTypeParameters`，查 NYX2142），第 3 遍先绑定所有类型的约束（`DeclareConstraints`，C# 的规则，NYX2144，环在 `BreakConstraintCycles` 断开），再绑定冒号后面的类型。`Pool<Slime>` 是 `ConstructedNamedTypeSymbol`，成员是代进了类型实参的，同 .NET 的泛型类型。泛型函数的类型参数在第 4 遍和签名一起声明，约束绑完才绑参数和返回类型。
-- **写出的类型满足约束**：`ImportScope` 构造泛型类型时交给 `BinderContext.CheckConstraints`，查 `Constraints.Problem` 和 `NullableArgumentProblem`（NYX2112）。第 3 遍还没绑完全部约束，这时写出的类型（冒号后面、约束里）先排队，绑完再查（`ConstraintsDeclared`）；函数的约束里互相提到时同样先排队。
+- **写出的类型满足约束**：`ImportScope` 构造泛型类型时交给 `BinderContext.CheckConstraints`，查 `Constraints.Problem` 和 `NullableArgumentProblem`（NYX2112）。声明里写出的类型（冒号后面、约束里、成员的签名）先排队，第 4 遍声明完全部成员再查（`MembersDeclared`）：`new()` 要看类型实参的 `init`，`unmanaged` 要看它的字段。函数体里的当场查。
 - **`T?`**（ADR-0031 决策 1）：`ImportScope.BindType` 碰到既不是值类型也不是引用类型的类型参数的 `T?` 报 NYX2143。
 - **名字**（ADR-0053 决策 3）：只有别的元数的同名类型时（`Pool` 只有 `Pool<T>`），类型位置和 `BindName` 都报 NYX2141，在类型自己里面建议 `Pool<T>`。`T.Name`（C# 11 的静态抽象成员）报 NYX2001。
 - **函数体里 T 的值**：
@@ -446,6 +446,18 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - 事件（还没做）：没人订阅的事件不是没赋值的字段，`self.Died += ...` 不用等；`emit self.Died()` 会马上执行别人的代码，但那是交出去的 `self`，同样不查。
 - 测试：`InitOrderTests`；新程序 Programs/InitOrder.nyxel（赋完之前能写的几种，和基类的 `init` 调用重写的函数时看到的值）。
 
+### 全零的值（2026-12-22，ADR-0057）
+
+`ZeroValues`（`BinderContext.Zeros`）：一个类型的全零是不是它允许的值。`Problem(type)` 合法时是 null，不合法时是写进消息的理由，指出是哪个字段（`'s.Name' would be null`）。
+
+- **Nyxel 的 struct**：先看存的每个成员（`Declarer.StoredMembers`，代进类型实参），再看全零会跳过什么（`Skipped`，和类型实参无关，每个 struct 算一次）。`init` 的函数体用试绑定得到（`BinderContext.Trial`，诊断不报；正式绑定可能在后面），每条语句都是把参数或零存进成员的 `BoundAssignment` 才算“只存参数”（`StoresItsParameters`）。初始值取 `ConstantEvaluator.Initializer`。
+  - 转换只认零还是零的：数字之间、数字和 enum、`Slime?` 到 `Enemy?`。`int` 到 `int?`、`Enemy` 到 `Enemy?` 得到的不是 null，不算。`-0.0` 的位不是全零，不算。
+  - 问到一半又问自己（`init` 或初始值里 `new array<S>(1)`）：答不合法，这样的 `init` 本来就不只是存参数。`init` 里有错误时当合法，错误在那里报过了。
+- **C# 的 struct**：`MetadataNamedTypeSymbol.StoredTypeArguments` 列出字段里直接存着的 T（`KeyValuePair` 的 `key`、`value`），私有的也算：Roslyn 读元数据时总是读 struct 的私有字段。`T[]`、`ref T` 是引用，不算。
+- **用在哪**：`new array<T>(n)`（NYX2064、NYX2085）、`new S()`（NYX2159）、`new()` 约束（`Constraints.CanCreateWithoutArguments`）、.NET 的函数和属性（NYX2158，`MethodBinder.Zeros.cs`）。
+- **NYX2158** 看原始定义的签名：返回类型里没约束的 `T?`（`DefaultsIn`，包在别的泛型类型、数组里也算，函数类型除外），函数类型的参数里的也算。T 的实参是值类型或不知道是不是 class 的类型参数时问 `Problem`。Nyxel 自己的签名写不出没约束的 `T?`，不用查。`_noZerosFrom` 按名字列出签名一样、但对值类型抛异常的函数，`ZeroValueTests` 真的调用它们来核对。
+- 测试：`ZeroValueTests`；新程序 Programs/ZeroValues.nyxel。
+
 ## 已知限制
 
 和设计不同、或者还没做到的，随实现逐条消失：
@@ -472,12 +484,17 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
   - 类型参数的静态成员（C# 11 的静态抽象成员，`T.Zero`）报 NYX2001，随接口的静态成员一起做（ADR-0052 决策 4）。
   - 接口的实现在泛型基类里时（`class B : A<int>`，`A<T>` 里的函数实现了 `B` 的接口），按 .NET 基类的函数只查可见性和参数类型，不查照抄的写法和默认值。
   - 检查过的 T 的值赋给别的变量后，那个变量不算检查过，要再查一次。
+  - struct 经 Nyxel 的泛型 struct 装着自己（`struct S { let p: Pair<S, int> }`）没查出来，到 Roslyn 报 CS0523，按 NYX2053 内部错误出来：`CheckStructLayout` 看泛型 struct 的定义，没有代进类型实参。
 - 泛型推断：lambda 传给类型就是类型参数的参数（`M<T>(x: T)`，不是函数类型）时，C# 10 起用 lambda 自己的类型推断，这里推不出（NYX2111）。固定时的隐式转换还不含 C# 定义的隐式转换（随它们一起做）。元组字面量的推断随元组做。
 - `unmanaged` 约束对 .NET 的泛型 struct（`KeyValuePair<int, int>`）只看类型实参是不是 unmanaged，不看它的字段。
 - `async` lambda、`async func(...)` 类型、带 `ref` / `out` 参数的函数类型、lambda 参数上的 `ref` 和默认值报 NYX2001。enum 的函数、struct 的 `var self` 函数当值也报 NYX2001。
 - lambda 用到 `Span<T>` 这类 ref struct 的局部变量：C# 不允许（CS8175），还没有 Nyxel 自己的检查，按 NYX2053 内部错误出来。
 - 接口、`object` 的变量收窄成 C# 的 struct 以后（ADR-0055），它没标 `readonly` 的方法和接口的函数对不上时（默认值不同；接口是经协变转换来的，返回类型不同），当作 struct 自己的方法：不用返回值报 NYX2080，用了返回值就在副本上调用（ADR-0032 决策 3）。
 - `init` 里交出去的 `self` 在构造期间就被用到、基类的 `init` 调用子类重写的函数，仍会读到没赋值的字段，不报（ADR-0056 后果）。
+- 全零的值（ADR-0057）：
+  - 决策 3（`TryGetValue` 返回 `false` 时不能读 `out` 的值）随 `out` 参数一起做。
+  - .NET 的 `[MaybeNull] T`（`AsyncLocal<T>.Value`、`ThreadLocal<T>.Value`）没当成 `T?`，T 是 class 时也一样，见下一条。
+  - 别的程序集里的 Nyxel struct 当 C# 的 struct，全零算合法，随 M3 读 Nyxel 程序集一起做。
 - C# 的 `[NotNullWhen]` 这类特性不读：`if string.IsNullOrEmpty(s) { return }` 之后 `s` 仍是 `string?`。收窄只来自 ADR 列的几种写法。
 - 带数据的 enum 里，case 名和它自己的数据项同名（`case Score(Score: int)`）、和 union 的成员同名（`Value`、`HasValue`、`TryGetValue`），或者 enum 自己的成员叫这些名字时，生成的 C# 编不过（C# 的成员不能和所在类型同名），按 NYX2053 内部错误出来。要么改名规则，要么补一条 Nyxel 自己的检查，碰到再定。
 - 公开的成员用了 `internal` 的类型（`public func F(e: Element)`，`Element` 没写 `public`）还没有检查，到 Roslyn 报 CS0051，按 NYX2053 内部错误出来。

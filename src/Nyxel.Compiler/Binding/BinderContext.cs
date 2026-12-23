@@ -12,6 +12,7 @@ namespace Nyxel.Compiler.Binding;
 internal sealed class BinderContext(SymbolTable table, DiagnosticBag diagnostics)
 {
     private ConstantEvaluator? _constants;
+    private ZeroValues? _zeros;
 
     public SymbolTable Table => table;
 
@@ -25,6 +26,9 @@ internal sealed class BinderContext(SymbolTable table, DiagnosticBag diagnostics
 
     public ConstantEvaluator Constants => _constants ??= new ConstantEvaluator(this);
 
+    /// <summary>Which types take all zeros, .NET's default value, as a value (ADR-0057).</summary>
+    public ZeroValues Zeros => _zeros ??= new ZeroValues(this);
+
     public NamedTypeSymbol GetSpecialType(SpecialType type) => table.GetSpecialType(type);
 
     public NamedTypeSymbol Void => table.GetSpecialType(SpecialType.System_Void);
@@ -37,12 +41,13 @@ internal sealed class BinderContext(SymbolTable table, DiagnosticBag diagnostics
 
     // Constraints of written types ---------------------------------------------------------------------------
     //
-    // Pool<Slime> must satisfy the constraints of Pool's type parameter. Types written before every constraint is
-    // bound (base lists and constraints, pass 3) are checked once they all are; later ones at once.
+    // Pool<Slime> must satisfy the constraints of Pool's type parameter. Types written in declarations are checked
+    // once every type has its constraints, base types and members, since new() and unmanaged look at those (pass 4);
+    // the ones in bodies at once.
 
     private List<(NamedTypeSymbol Type, SyntaxTree Tree, SyntaxNode Location)>? _pendingConstraintChecks = [];
 
-    /// <summary>Checks the type arguments of a generic type written in the source, now or once every constraint is known.</summary>
+    /// <summary>Checks the type arguments of a generic type written in the source, now or once every member is declared.</summary>
     public void CheckConstraints(NamedTypeSymbol constructed, SyntaxTree tree, SyntaxNode location)
     {
         if (_pendingConstraintChecks is { } pending)
@@ -53,7 +58,7 @@ internal sealed class BinderContext(SymbolTable table, DiagnosticBag diagnostics
         var definition = constructed.OriginalDefinition;
         var (parameters, arguments) = (definition.AllTypeParameters, constructed.AllTypeArguments);
         var map = (constructed as ConstructedNamedTypeSymbol)?.TypeMap;
-        if (Binding.Constraints.Problem(parameters, arguments, t => map?.Substitute(t) ?? t) is var (parameter, argument, reason))
+        if (Binding.Constraints.Problem(parameters, arguments, t => map?.Substitute(t) ?? t, Zeros) is var (parameter, argument, reason))
         {
             Report(DiagnosticDescriptors.ConstraintNotSatisfied, tree, location, SymbolDisplay.FormatType(argument), parameter.Name, SymbolDisplay.FormatType(definition), reason);
         }
@@ -64,11 +69,8 @@ internal sealed class BinderContext(SymbolTable table, DiagnosticBag diagnostics
         }
     }
 
-    /// <summary>Holds the checks back until <see cref="ConstraintsDeclared"/>: while a function's type parameters get their constraints.</summary>
-    public void DeferConstraintChecks() => _pendingConstraintChecks ??= [];
-
-    /// <summary>Every type parameter's constraints are bound (after pass 3): the checks that waited for them run.</summary>
-    public void ConstraintsDeclared()
+    /// <summary>Every type has its members (after pass 4): the checks that waited for them run.</summary>
+    public void MembersDeclared()
     {
         var pending = _pendingConstraintChecks ?? [];
         _pendingConstraintChecks = null;

@@ -1,6 +1,6 @@
 # ADR-0024: 枚举的值和 flags、`x is` 某个 case、`struct enum`、case 的数据同元组
 
-- 状态：已接受（2026-11-12 修订）
+- 状态：已接受（2026-12-22 修订）
 - 日期：2026-10-06
 
 ## 背景
@@ -87,7 +87,7 @@
    - 数据全是 unmanaged 类型时，整个 struct enum 也是 unmanaged，能放进要求 `T : unmanaged` 的 ECS 组件。
    - 全零的值：
      - 第一个 case 不带数据时，全零就是这个 case（上例是 `Idle`）。可以直接 `new array<AiState>(n)`，引擎不给值创建组件时也是它。
-     - 第一个 case 带数据时，同 Nyxel 的 struct，要用 `element`。
+     - 第一个 case 带数据时，全零是没有人给过数据的它，不算合法的值（ADR-0057 决策 1）：数组要用 `element`，`FirstOrDefault()` 是错误。
    - 不带数据的 enum 本来就是值类型，只有要实现接口时才写 `struct enum`（ADR-0029）：它翻译成 C# 的 enum，而 C# 的 enum 不能实现接口。不带数据、也没写接口时写 `struct enum` 是编译错误。
 7. **带数据的 enum，`==` 比内容**：同一个 case、数据逐个相等，就相等。
    - `GetHashCode` 也按内容算，能当字典的键。
@@ -189,3 +189,4 @@
 - 2026-11-04：带数据的 enum 必须写明 `struct enum` 或 `class enum`，不再默认在堆上（决策 6、7、8 的例子），见 ADR-0039。
 - 2026-11-04：判断 case 一律 `is`，`x == 类型.Case` 是编译错误（决策 5、7）；两个 case 不能同一个值（决策 1），见 ADR-0040。
 - 2026-11-12：C# 那边 case 的数据是 case 类型上的属性（决策 8，原来是 enum 本身的同名属性），见 ADR-0046。
+- 2026-12-22：第一个 case 带数据的 `struct enum`，全零不算合法的值（决策 6，原来写“同 Nyxel 的 struct”，struct 的规则变了），见 ADR-0057。

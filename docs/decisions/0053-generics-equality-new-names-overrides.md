@@ -1,6 +1,6 @@
 # ADR-0053: 泛型里 T 的 `==` 按 `Equals`、`new()` 要能写 `new X()`、泛型类型里的名字、重写泛型函数照抄类型参数
 
-- 状态：已接受
+- 状态：已接受（2026-12-22 修订）
 - 日期：2026-11-24
 
 ## 背景
@@ -49,7 +49,7 @@
    let hp = Make<Hp>()     // 错误：Hp 只能经过 init(v) 创建
    ```
 
-   - 能填的：有不带参数的公开 `init` 的 class（同 C#，参数都有默认值的不算）；C# 的 struct；没写 `init` 或者有不带参数的公开 `init` 的 Nyxel struct。
+   - 能填的：有不带参数的公开 `init` 的 class（同 C#，参数都有默认值的不算）；C# 的 struct，除非全零对它不合法（`KeyValuePair<int, Enemy>`，ADR-0057 决策 4）；没写 `init` 或者有不带参数的公开 `init` 的 Nyxel struct。
    - 道理同 ADR-0023 决策 1、ADR-0031 决策 2：Nyxel 的 struct 写了带参数的 `init`，就必须经过它创建（`new Hp()` 是 NYX2013），泛型不能绕过去。
    - `T: struct`、`T: unmanaged` 光有它们不能 `new T()`：T 可能是写了 `init` 的 Nyxel struct。
    - 调用 .NET 里带 `new()` 约束的泛型函数（`Activator.CreateInstance<T>()`）也按这条查。
@@ -102,3 +102,7 @@
 - 补充 ADR-0030 决策 3（`==` 扩大到类型参数的值）、ADR-0012 决策 7（`new()` 的含义）、ADR-0008 和 ADR-0036（名字）、ADR-0052 决策 1（照抄扩大到类型参数），没有改动原来的规则。
 - 都是语义规则，Parser 不用改。语义分析：T 的 `==` 绑定成单独的节点，降级成 `EqualityComparer<T>.Default.Equals`；`new()` 约束对 Nyxel 的类型看它的 `init`；`new T()`；类型参数和外层同名；重写、实现泛型函数时比较类型参数。
 - 别的程序集里 Nyxel 编出的 struct 被当作 C# 的 struct，满足 `new()`（读 Nyxel 程序集随 M3 一起做）。
+
+## 修订记录
+
+- 2026-12-22：C# 的 struct 里存着全零不合法的类型时，不能填给 `new()`（决策 2，原来 C# 的 struct 都能填），见 ADR-0057。

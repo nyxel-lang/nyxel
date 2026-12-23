@@ -1,6 +1,6 @@
 # ADR-0031: 泛型的 `T?` 和 `notnull`、元素是 T 的数组、不声明协变逆变、泛型扩展 `extension<T>`
 
-- 状态：已接受
+- 状态：已接受（2026-12-22 修订）
 - 日期：2026-10-30
 
 ## 背景
@@ -46,7 +46,7 @@
    - 能写 `T?` 的约束：`class`、基类（`T: Enemy`）是 class 那一种；`struct`、`unmanaged` 是 struct 那一种（`Nullable<T>`）。没约束、只有 `notnull` 或只有接口约束时写 `T?` 是编译错误，诊断建议加 `class` 或 `struct`。
    - 所以 Nyxel 里的 `T?` 永远表示“可能是 null”，`return null` 照常写，不需要 `default`。
    - 例外：实现或重写 .NET 成员时，签名里有没约束的 `T?`（`IComparer<T>.Compare(x: T?, y: T?)`）就照签名写，含义同 C#。这和 ADR-0015“`out` / `ref` 只在 .NET 签名要求时声明”是同一个思路。
-   - 调用 .NET 里返回没约束 `T?` 的方法同 C#：`FirstOrDefault()`、`GetValueOrDefault()` 在 int 上返回 int（没有时是 0），在 `Enemy` 上返回 `Enemy?`。
+   - 调用 .NET 里返回没约束 `T?` 的方法：`FirstOrDefault()`、`GetValueOrDefault()` 在 int 上返回 int（没有时是 0），在 `Enemy` 上返回 `Enemy?`，都同 C#；在全零不合法的值类型上（有非空字段的 struct）是编译错误（ADR-0057 决策 2）。
    - 没约束的 T 可以代入可空类型（`List<Enemy?>`、`array<Collider?>`）。所以泛型代码里 T 的值可能是 null，调用它的成员前要先检查（C# 是警告 CS8602，Nyxel 按 ADR-0009 是错误）。
    - 新增约束 `notnull`（同 C#）：T 可以是任何不可空的类型，比如当 `Dictionary` 的键：`class Registry<K: notnull, V>`。有 `class`、`struct`、基类或接口约束的 T 本来就不能代入可空类型（C# 是警告 CS8631，Nyxel 是错误）。
    - 翻译：`T: class` 是 C# 的 `where T : class`，`T?` 是可空引用；`T: struct` 的 `T?` 是 `Nullable<T>`；`notnull` 同 C#。
@@ -135,3 +135,7 @@
 - 留给语义分析（M2）：写 `T?` 的约束够不够、实现 .NET 成员时没约束 `T?` 的例外；没约束的 T 的值用成员前要检查；可空类型代入有约束的 T、没约束的 T 当 `notnull` 的类型参数；元素类型是 T 的数组能不能直接创建；`extension List<T>` 漏写 `<T>` 时，“找不到类型 T”的诊断给出 `extension<T> List<T>` 的写法。
 - 样例 samples/Common/Collections.nyxel：泛型扩展、`T: class` 的 `T?` 和数组、`notnull`。
 - 待定：声明协变 / 逆变（以后同 C# 的写法）。
+
+## 修订记录
+
+- 2026-12-22：调用 .NET 里返回没约束 `T?` 的方法，T 是全零不合法的值类型时是错误（决策 1，原来同 C#，得到没经过 `init` 的值），见 ADR-0057。

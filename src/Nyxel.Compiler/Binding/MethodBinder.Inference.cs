@@ -245,11 +245,11 @@ internal sealed partial class MethodBinder
     /// doesn't change which overload is chosen. The constraints of a function of a constructed type
     /// (<c>Box&lt;Enemy&gt;.Put&lt;U: T&gt;</c>) have the type's arguments in place too.
     /// </summary>
-    private static (TypeParameterSymbol Parameter, TypeSymbol Argument, string Reason)? ConstraintProblem(MethodSymbol method)
+    private (TypeParameterSymbol Parameter, TypeSymbol Argument, string Reason)? ConstraintProblem(MethodSymbol method)
     {
         var map = new TypeMap(method.TypeParameters, method.TypeArguments);
         var outer = (method.ContainingType as ConstructedNamedTypeSymbol)?.TypeMap;
-        return Constraints.Problem(method.TypeParameters, method.TypeArguments, t => outer is null ? map.Substitute(t) : outer.Substitute(map.Substitute(t)));
+        return Constraints.Problem(method.TypeParameters, method.TypeArguments, t => outer is null ? map.Substitute(t) : outer.Substitute(map.Substitute(t)), _context.Zeros);
     }
 
     /// <summary>

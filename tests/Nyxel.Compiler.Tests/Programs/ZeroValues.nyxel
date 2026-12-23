@@ -1,0 +1,91 @@
+namespace Programs
+
+import System
+import System.Collections.Generic
+import System.Linq
+import System.Numerics
+
+/// All zeros is a value of these (ADR-0057): their own init, or their initial values, could have made it.
+struct Cell {
+    public let X: int
+    public let Y: int
+
+    init(x: int, y: int) {
+        self.X = x
+        self.Y = y
+    }
+
+    /// One init that only stores its parameters is enough.
+    init Clamped(x: int, y: int, size: int) {
+        self.X = Math.Clamp(x, 0, size - 1)
+        self.Y = Math.Clamp(y, 0, size - 1)
+    }
+
+    public func Describe(self) -> string = $"({self.X}, {self.Y})"
+}
+
+struct Body {
+    public var Position: Vector3 = new Vector3()
+    public var Health: float = 0
+    public var Target: string? = null
+    public var Cell: Cell = new Cell(0, 0)
+}
+
+/// Not of these: a Slot has a name, and an Hp is at least 1.
+struct Slot {
+    public let Name: string
+    public var Count: int = 1
+
+    init(name: string) {
+        self.Name = name
+    }
+}
+
+struct Hp {
+    public let Value: int
+
+    init(value: int) {
+        self.Value = Math.Max(value, 1)
+    }
+}
+
+class ZeroValues {
+    static func Main() {
+        // An array starts with elements that new Cell(0, 0) and new Body() would make.
+        let cells = new array<Cell>(2)
+        Console.WriteLine($"{cells[0].Describe()} {new Cell(0, 0).Describe()}")
+        let bodies = new array<Body>(2)
+        bodies[1].Health = 5
+        Console.WriteLine($"{bodies[0].Health} {bodies[0].Target ?? "none"} {bodies[1].Health} {bodies[1].Cell.Describe()}")
+
+        // So does a function that finds nothing.
+        let board = new Dictionary<string, Cell>()
+        Console.WriteLine(board.GetValueOrDefault("home").Describe())
+
+        // A Slot is given one to use instead, or looked for among 'Slot?', where nothing is null.
+        let slots = new List<Slot>()
+        slots.Add(new Slot("sword"))
+        slots.Add(new Slot("shield"))
+        let empty = new Slot("empty")
+        Console.WriteLine(slots.FirstOrDefault(func(s) = s.Name == "bow", empty).Name)
+        ZeroValues.Find(slots, "shield")
+        ZeroValues.Find(slots, "bow")
+
+        // With nothing to give this one throws.
+        Console.WriteLine(slots.MaxBy(func(s) = s.Name.Length).Name)
+
+        // What a C# struct holds has to take zeros too.
+        let pairs = new array<KeyValuePair<int, Cell>>(1)
+        Console.WriteLine($"{pairs[0].Key} {pairs[0].Value.Describe()}")
+        Console.WriteLine(new Hp(0).Value)
+    }
+
+    static func Find(slots: List<Slot>, name: string) {
+        let found = slots.Where(func(s) = s.Name == name).Cast<Slot?>().FirstOrDefault()
+        if found == null {
+            Console.WriteLine($"no {name}")
+            return
+        }
+        Console.WriteLine($"{found.Name} x{found.Count}")
+    }
+}

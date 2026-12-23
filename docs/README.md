@@ -81,5 +81,6 @@
 | [0054](decisions/0054-extension-visibility-names-types.md) | 扩展块：块默认只在本程序集可见，给别的程序集用写 `public extension`；同一个命名空间里扩展同一个类型（不看类型实参）的块之间名字不能重复；不能和被扩展类型看得见的成员同名；什么类型都能扩展（`T?`、数组、函数类型、类型参数、自己的类型） |
 | [0055](decisions/0055-narrowed-structs-in-boxes.md) | 接口、`object` 的变量用 `is` 收窄成 struct 以后：声明的类型有的成员照旧在原来的对象上用，转回接口还是原来的对象，只有需要这个 struct 的值时才复制；改 struct 自己的字段是错误 |
 | [0056](decisions/0056-self-before-fields-are-set.md) | `init` 里字段全部赋值之前：读还没赋值的字段、调用本类自己的函数是错误；用基类的成员可以；class 可以把 `self` 交给别人或在 lambda 里用，struct 不行（交出去的是副本） |
+| [0057](decisions/0057-all-zero-values.md) | 全零的值：struct 的全零合不合法由编译器看字段和 `init` 推断，合法的能直接建数组；`FirstOrDefault()` 这类 .NET 函数会给出不合法的全零值时是错误；`TryGetValue` 返回 `false` 时不能读 `out` 的值；`KeyValuePair` 这类按里面装的类型算 |
 
 新建决策：`./tools/new-adr.ps1 <slug>`。

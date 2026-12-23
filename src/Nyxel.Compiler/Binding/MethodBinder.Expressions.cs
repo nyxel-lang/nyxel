@@ -624,6 +624,10 @@ internal sealed partial class MethodBinder
             Report(DiagnosticDescriptors.StaticMemberOnValue, syntax.Name, name, SymbolDisplay.FormatType(ContainingTypeOf(member)!));
             return Bad(syntax, receiver);
         }
+        if (member is PropertySymbol read && !CheckGivesNoInvalidZeros(read, syntax))
+        {
+            return Bad(syntax, receiver);
+        }
         var instance = isStatic ? null : receiver;
         return member switch
         {

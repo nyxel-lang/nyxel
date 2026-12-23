@@ -155,6 +155,10 @@ internal sealed partial class MethodBinder
                 Report(DiagnosticDescriptors.StaticMemberOnValue, name, group.Name, SymbolDisplay.FormatType(method.ContainingType));
                 return Bad(syntax);
         }
+        if (!CheckGivesNoInvalidZeros(method, name))
+        {
+            return Bad(syntax);
+        }
         var instance = method.IsStatic ? null : group.Receiver;
         var call = OnDeclaredType(instance, method) is var (variable, declared)
             ? new BoundCall(syntax, variable, declared, ForParameters(result.Arguments, declared.Parameters), method.ReturnType)
@@ -186,14 +190,14 @@ internal sealed partial class MethodBinder
                 Report(DiagnosticDescriptors.IndexCount, syntax.ArgumentList, SymbolDisplay.FormatType(array), array.Rank, arguments.Length);
                 return Bad(syntax);
             }
-            if (EnumLacksZero(array.ElementType))
+            if (ZeroValues.LacksZero(array.ElementType))
             {
                 Report(DiagnosticDescriptors.ArrayOfEnumWithoutZero, syntax.Type, SymbolDisplay.FormatType(array), SymbolDisplay.FormatType(array.ElementType));
                 return Bad(syntax);
             }
-            if (!ZeroIsValid(array.ElementType))
+            if (_context.Zeros.Problem(array.ElementType) is { } problem)
             {
-                Report(DiagnosticDescriptors.ArrayElementsStartNull, syntax.Type, SymbolDisplay.FormatType(array), SymbolDisplay.FormatType(array.ElementType));
+                ReportArrayElementsStartInvalid(syntax, array, problem);
                 return Bad(syntax);
             }
             if (arguments.FirstOrDefault(a => a.IsFunction) is { } function)
@@ -208,12 +212,12 @@ internal sealed partial class MethodBinder
         {
             // Only with the constraint new(), and without arguments (ADR-0012, ADR-0053): T may be a Nyxel struct whose
             // init can't be skipped, so 'struct' alone isn't enough.
-            var problem = arguments.Length > 0 ? $"a type parameter is created without arguments, 'new {typeParameter.Name}()'"
+            var notCreatable = arguments.Length > 0 ? $"a type parameter is created without arguments, 'new {typeParameter.Name}()'"
                 : !typeParameter.HasConstructorConstraint ? $"add the constraint 'new()' to '{typeParameter.Name}' (ADR-0053)"
                 : null;
-            if (problem is not null)
+            if (notCreatable is not null)
             {
-                Report(DiagnosticDescriptors.CannotCreate, syntax.Type, typeParameter.Name, problem);
+                Report(DiagnosticDescriptors.CannotCreate, syntax.Type, typeParameter.Name, notCreatable);
                 return Bad(syntax);
             }
             return new BoundTypeParameterCreation(syntax, typeParameter);
@@ -238,8 +242,14 @@ internal sealed partial class MethodBinder
         var constructors = namedInit is not null
             ? [namedInit]
             : named.GetMembers(MethodSymbol.ConstructorName).OfType<MethodSymbol>().Where(c => !c.IsStatic).ToImmutableArray();
-        // new S() of a C# struct is all zeros. A Nyxel struct that declares an init can only be made through it
-        // (ADR-0013): zeros would skip it, as for arrays (ADR-0023).
+        // new S() of a C# struct that declares no constructor for it is all zeros, which what it holds must take
+        // (ADR-0057). A Nyxel struct that declares an init can only be made through it (ADR-0013).
+        if (named.IsValueType && !Constraints.IsNyxelType(named) && arguments.Length == 0 && !Constraints.HasOwnParameterlessConstructor(named)
+            && _context.Zeros.Problem(named) is { } zeroProblem)
+        {
+            Report(DiagnosticDescriptors.NewIsInvalidZeros, syntax, SymbolDisplay.FormatType(named), zeroProblem);
+            return Bad(syntax);
+        }
         if (named.IsValueType && !Constraints.IsNyxelType(named) && arguments.Length == 0 && !constructors.Any(c => c.Parameters.Length == 0))
         {
             return new BoundObjectCreation(syntax, named, null, []);
@@ -328,17 +338,6 @@ internal sealed partial class MethodBinder
         return resolved is null ? Bad(syntax) : new BoundEnumCase(syntax, @case, resolved.Arguments);
     }
 
-    /// <summary>
-    /// Whether an array of the type can start as .NET makes it, all zeros (ADR-0023): <c>T?</c>, numbers, <c>bool</c>,
-    /// <c>char</c>, enums and the structs of C#. Not classes, interfaces or arrays (the elements would be null) and not
-    /// Nyxel's own structs (zero would skip their <c>init</c>), except a <c>struct enum</c> whose first case has no
-    /// data: all zeros is that case (ADR-0024).
-    /// </summary>
-    private static bool ZeroIsValid(TypeSymbol element) =>
-        element.IsError || element.IsNullable || element.TypeKind == TypeKind.Enum
-        || (element.TypeKind == TypeKind.Struct && !Constraints.IsNyxelType(element))
-        || (element is SourceNamedTypeSymbol { IsDataEnum: true, TypeKind: TypeKind.Struct } structEnum && structEnum.Cases.FirstOrDefault() is { HasData: false });
-
     private BoundExpression BindElementAccess(ElementAccessExpressionSyntax syntax)
     {
         var receiver = BindValue(syntax.Expression);
@@ -385,6 +384,10 @@ internal sealed partial class MethodBinder
         }
         var resolved = Resolve(syntax, $"{SymbolDisplay.FormatType(receiver.Type)}[]", indexers.CastArray<Symbol>(), arguments);
         if (resolved is not { Member: PropertySymbol indexer } result || !CheckAccessible(indexer, syntax.ArgumentList))
+        {
+            return Bad(syntax, receiver);
+        }
+        if (!CheckGivesNoInvalidZeros(indexer, syntax))
         {
             return Bad(syntax, receiver);
         }

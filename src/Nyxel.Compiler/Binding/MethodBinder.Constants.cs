@@ -21,21 +21,13 @@ internal sealed partial class MethodBinder
         if (value.HasErrors || value.ConstantValue is not null
             || value is BoundConversion { ConversionKind: ConversionKind.NullLiteral }
             || value is BoundConversion { ConversionKind: ConversionKind.ImplicitNullable, Operand.ConstantValue: not null }
-            || IsZeroStruct(value))
+            || ZeroValues.IsZeroStruct(value))
         {
             return value;
         }
         Report(DiagnosticDescriptors.NotConstant, syntax.Value, "A default parameter value", ConstantEvaluator.NotConstantReason(value));
         return Bad(syntax.Value, value);
     }
-
-    /// <summary>
-    /// <c>new S()</c> of a C# struct that is all zeros: Roslyn gives a struct from metadata a parameterless constructor
-    /// of its own when it declares none. One the struct declares runs code, which a default value can't.
-    /// </summary>
-    private static bool IsZeroStruct(BoundExpression value) =>
-        value is BoundObjectCreation { Arguments.Length: 0, Type.IsValueType: true } creation && !Constraints.IsNyxelType(creation.Type)
-        && creation.Constructor is null or MetadataMethodSymbol { RoslynSymbol.IsImplicitlyDeclared: true };
 
     /// <summary>A unary operation, folded when its operand is a constant.</summary>
     private BoundExpression MakeUnary(SyntaxNode syntax, UnaryOperatorKind operatorKind, BoundExpression operand, TypeSymbol type)
@@ -269,12 +261,4 @@ internal sealed partial class MethodBinder
         }
         return field;
     }
-
-    /// <summary>
-    /// Whether an array of a Nyxel enum can start as all zeros (ADR-0024): a flags enum's 0 is "none", and any other
-    /// needs a case whose value is 0. C#'s enums can, as in C#.
-    /// </summary>
-    private static bool EnumLacksZero(TypeSymbol element) =>
-        element is SourceNamedTypeSymbol { TypeKind: TypeKind.Enum, IsFlags: false } enumType
-        && enumType.Cases.All(c => c.ConstantValue is not null) && !enumType.Cases.Any(c => IsZero(c.ConstantValue));
 }

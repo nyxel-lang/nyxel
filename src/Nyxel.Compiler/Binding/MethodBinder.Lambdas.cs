@@ -386,6 +386,10 @@ internal sealed partial class MethodBinder
         {
             return NotSupported(syntax, "A 'var self' function as a value");
         }
+        if (!CheckGivesNoInvalidZeros(method, name))
+        {
+            return Bad(syntax);
+        }
         return OnDeclaredType(group.Receiver, method) is var (variable, declared)
             ? new BoundFunctionValue(syntax, variable, declared, functionType)
             : new BoundFunctionValue(syntax, method.IsStatic ? null : group.Receiver, method, functionType);

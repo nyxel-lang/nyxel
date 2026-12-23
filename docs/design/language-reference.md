@@ -297,14 +297,13 @@ class Shooter : Behaviour {
 - 数组类型写 `array<T>`，就是 .NET 的 `T[]`。`array` 是小写关键字，和 `int`、`string` 一样不能当名字用。
 - `array<Item?>` 是元素可能为空，`array<Item>?` 是数组本身可能为空；数组的数组写 `array<array<int>>`。
 - 指定长度创建：`new array<T>(16)`，也可以写 `new array<T>(length = 16)`。下标、`.Length`、`for ... in` 同 C#。
-- 新数组的元素一开始是全零，所以只有全零就是合法值的元素类型能这样创建（ADR-0023）：可空类型（`array<Enemy?>`）、数字、`bool`、`char`、有值为 0 的 case 的简单 enum 和 flags enum（ADR-0024）、第一个 case 不带数据的 `struct enum`（ADR-0024）、C# 定义的 struct（`Vector3`、`RaycastHit`）和 enum。
-  - 其余的（class、接口、`class enum`、Nyxel 的 struct、没有值为 0 的 case 的 enum）用第二个参数 `element` 给出每个元素，编译成一个循环：
+- 新数组的元素一开始是全零，所以只有全零就是合法值的元素类型能这样创建（ADR-0023）：可空类型（`array<Enemy?>`）、数字、`bool`、`char`、有值为 0 的 case 的简单 enum 和 flags enum（ADR-0024）、第一个 case 不带数据的 `struct enum`（ADR-0024）、全零合法的 struct（C# 的 `Vector3`、`RaycastHit`，`init` 只存参数的 Nyxel struct，见“全零的值”）和 C# 的 enum。
+  - 其余的（class、接口、`class enum`、别的 struct、没有值为 0 的 case 的 enum）用第二个参数 `element` 给出每个元素，编译成一个循环：
     ```nyxel
     let slots = new array<Slot>(16, func(i) = new Slot(index = i))
     let ps = new array<Particle>(length = 100, element = func(i) = new Particle())
     let grid = new array2d<Cell>(w, h, func(x, y) = new Cell(x = x, y = y))
     ```
-  - Nyxel 的 struct 也算在内：全零的元素没有经过它的 `init` 和字段初始值。
   - 元素类型是类型参数 T 时也要写 `element`（ADR-0031）：编译器不知道 T 的全零合不合法。元素类型是 `T?`（有 `class` 或 `struct` 约束）的可以直接创建，全是 null。
   - 让引擎往里填的数组（NonAlloc 系列）写成 `array<Collider?>`，取出来时 `hits[i] ?? continue`。
 - 带元素创建用集合字面量：`let primes: array<int> = [2, 3, 5, 7]`，见下一节。
@@ -534,6 +533,13 @@ self.Position = Smooth.Damp(self.Position, target, ref self.velocity, 0.3)
   - 命名实参写 `velocity = ref self.velocity`。C# 的 `in` 参数照常传值，不写标记。
 - `if` 条件里用 `out let` 声明的变量，在 `if` 之后仍然可用；其他位置声明的，作用域到所在语句结束。
 - 按 .NET 的可空标注收窄：`TryGetValue` 返回 `true` 的分支里，`out` 出来的值非空。
+- 值类型的全零不合法时（见“全零的值”），`out` 出来的值只有返回 `true` 的路径上能读（ADR-0057）：
+  ```nyxel
+  if slots.TryGetValue(7, out let s) {
+      Use(s)                          // 能
+  }
+  Use(s)                              // 错误：返回 false 时 s 没有值
+  ```
 - 自己的函数只在 `override` 或实现接口、.NET 签名要求时才能声明：`data: out SaveData`、`velocity: ref Vector3`、`value: in Matrix4x4`。`out` 参数每条返回路径都要赋值；`ref` / `out` 参数可以赋值（普通参数不行）。自己的 API 表达“可能没有”用 `T?`。
 
 ## 扩展（ADR-0014、ADR-0031、ADR-0032、ADR-0054）
@@ -722,7 +728,7 @@ static func TickAll<T: ICooldown>(items: List<T>, dt: float) {
 
 - 成员来自约束：基类的（没有基类约束时是 `object` 的）和接口的。T 的静态成员（C# 11 的 `T.Zero`）暂时不能用。
 - `==` / `!=` 对什么约束的 T 都能用，意思是 .NET 的“相等”，同 `Dictionary` 判断键：`EqualityComparer<T>.Default.Equals(a, b)`。T 是 Nyxel 的 struct、enum、`string`、没重写 `Equals` 的 class 时，结果和直接写 `==` 一样；重写了 `Equals` 的 class 按 `Equals`，float 的两个 NaN 算相等。`<`、`>` 这些要约束给的函数（`a.CompareTo(b)`）。
-- `new T()` 只在有 `new()` 约束时能写，不带实参；`T: struct`、`T: unmanaged` 光有它们不行。填给 `new()` 的类型要在 Nyxel 里能写 `new X()`：有不带参数的公开 `init` 的 class，C# 的 struct，没写 `init` 或有不带参数的公开 `init` 的 Nyxel struct。写了带参数 `init` 的 Nyxel struct 不行，它必须经过那个 `init` 创建（同 ADR-0023 的数组）。调用 .NET 带 `new()` 约束的泛型函数也按这条查。
+- `new T()` 只在有 `new()` 约束时能写，不带实参；`T: struct`、`T: unmanaged` 光有它们不行。填给 `new()` 的类型要在 Nyxel 里能写 `new X()`：有不带参数的公开 `init` 的 class，C# 的 struct（全零不合法的除外，如 `KeyValuePair<int, Enemy>`），没写 `init` 或有不带参数的公开 `init` 的 Nyxel struct。写了带参数 `init` 的 Nyxel struct 不行，它必须经过那个 `init` 创建。调用 .NET 带 `new()` 约束的泛型函数也按这条查。
 - 不知道是 class 的 T 可能是 struct：在不能改的值上（参数、`let`、`for` 的变量）调用接口里 `var self` 的函数是错误，同 struct（ADR-0052 决策 5）；调用 .NET 接口的函数、又不用返回值，同 C# 里没标 `readonly` 的 struct 方法（ADR-0032 决策 3）。有 `class` 约束的 T 没有这些限制。
 - `x is Enemy` 收窄 T 的值，同别的值。
 
@@ -745,7 +751,7 @@ static func Find<T>(items: List<T>, ...) -> T?   // 错误：T 可能是 int，�
 
 - 写 `T?` 时，约束里要看得出 T 是 class 还是 struct：`class` 或基类（`T: Enemy`）时 `T?` 是可能为 null 的引用；`struct` 或 `unmanaged` 时是 `Nullable<T>`。没约束、只有 `notnull` 或只有接口约束时写 `T?` 是编译错误。所以 `T?` 永远表示“可能是 null”，`return null` 照常写；Nyxel 没有 `default`。
 - 实现或重写 .NET 成员时，签名里有没约束的 `T?`（`IComparer<T>.Compare(x: T?, y: T?)`）照签名写，含义同 C#。（还没实现：现在报 NYX2143，泛型类型暂时实现不了这样的 .NET 接口。）
-- 调用 .NET 里返回没约束 `T?` 的方法同 C#：`list.FirstOrDefault()` 在 `List<int>` 上返回 int（没有时是 0），在 `List<Enemy>` 上返回 `Enemy?`。
+- 调用 .NET 里返回没约束 `T?` 的方法：`list.FirstOrDefault()` 在 `List<int>` 上返回 int（没有时是 0），在 `List<Enemy>` 上返回 `Enemy?`，同 C#；在全零不合法的 struct 上是错误，见“全零的值”。
 - 没约束的 T 可以代入可空类型（`List<Enemy?>`），所以 T 的值可能是 null，调用它的成员前要先检查：局部变量和参数 `if x != null { ... }`，或者 `x?.Name()`。`notnull`、`class`、`struct`、基类或接口约束都排除了 null。可能是 null 的 T 也不能填给排除了 null 的类型参数（`Dictionary<T, int>` 的键）。
 - `notnull`：T 可以是任何不可空的类型。有 `class`、`struct`、基类或接口约束的 T 本来就不能代入可空类型。
 - 元素类型是 T 的数组要写 `element`，元素类型是 `T?` 的可以直接创建，见“数组”。
@@ -977,7 +983,7 @@ class enum Condition {                  // 引用类型：堆上的对象，可�
 - `struct enum`：
   - 一个值里留着所有 case 的数据的位置（同类型的可以共用），大小约等于各 case 加起来。case 不能直接包含同一个 struct enum（要递归就用 `class enum`）。
   - 数据全是 unmanaged 类型时，整个 enum 也是，能放进要求 `T : unmanaged` 的 ECS 组件。
-  - 全零的值是第一个 case，前提是它不带数据（上例是 `Idle`）；否则数组要用 `element` 创建，同 Nyxel 的 struct。
+  - 全零的值是第一个 case，前提是它不带数据（上例是 `Idle`）；否则全零不合法，数组要用 `element` 创建（见“全零的值”）。
   - 当接口用时会装箱，同 struct。
 - 两种冒号后面都是接口（ADR-0029），没有底层类型、case 的值和 `flags`。
 - 不带数据的 enum 本来就是值类型，只有要实现接口时才写 `struct enum`（ADR-0029）；不带数据、也没写接口时写 `struct enum` 是编译错误。
@@ -1348,9 +1354,57 @@ class Turret : Behaviour {
   self.Target ??= self.FindNearestPlayer()  // 字段：只赋值
   ```
 - 没有 `x!` / `x!!`；断言非空写 `?? throw new 异常("原因")`。
-- 数组元素一开始是全零，所以 `new array<Enemy>(16)` 是编译错误，见“数组”。
+- 数组元素一开始是全零，所以 `new array<Enemy>(16)` 是编译错误，见“数组”和“全零的值”。
 - 泛型里的 `T?` 要求约束看得出 T 是 class 还是 struct，见“泛型”（ADR-0031）。
 - 待定：`?.` 写在赋值左边（C# 14 的 `target?.HP = 5`，不是 null 才赋值）。
+
+### 全零的值（ADR-0057）
+
+.NET 的每个类型都有一个默认值，就是一块全零的内存：新数组的元素、`FirstOrDefault()` 找不到时的结果都是它。class 的全零是 null；struct 的全零没有经过 `init`，有的合法，有的不合法。编译器自己判断，不用标记：
+
+```nyxel
+struct Cell {                       // 合法：init 只把参数存进字段，全零就是 new Cell(0, 0)
+    public let X: int
+    public let Y: int
+    init(x: int, y: int) {
+        self.X = x
+        self.Y = y
+    }
+}
+
+struct Range {                      // 合法：没写 init，初始值都是零
+    public var From: int = 0
+    public var To: int = 0
+}
+
+struct Slot {                       // 不合法：Name 会是 null
+    public let Name: string
+    init(name: string) { self.Name = name }
+}
+
+struct Hp {                         // 不合法：init 不只是存参数，全零会跳过它
+    public let Value: int
+    init(value: int) { self.Value = Math.Max(value, 1) }
+}
+```
+
+- Nyxel 的 struct 的全零合法，要每个字段和自动属性的类型都允许全零，并且：没写 `init`，初始值都是零；或者有一个公开的 `init`（命名的也算）只把参数或零存进字段，没赋值的字段初始值是零。
+- 算作“零”的初始值：值为零的常量、`null`、不带数据的第一个 case、`new Vector3()`、`new Cell(0, 0)`。`Vector3.Zero` 是普通的属性，编译器看不出它是零，写成 `new Vector3()`。
+- C# 的 struct 的全零合法，除非里面直接存着全零不合法的类型：`KeyValuePair<int, Enemy>` 里的 `Enemy` 会是 null。enum 见“enum 的值与 flags”，`struct enum` 见“带数据的 enum 放在哪”。
+- 全零不合法的类型：
+  - 数组不能直接创建，用 `element` 给出每个元素（见“数组”）。
+  - .NET 的函数找不到时会给出它，就是错误。自己给找不到时的值，或者在 `Slot?` 里找：
+    ```nyxel
+    slots.GetValueOrDefault(7)               // 错误
+    slots.GetValueOrDefault(7, empty)        // 能
+    list.FirstOrDefault(empty)               // 能
+    let s = list.Where(func(s) = s.Name == "x").Cast<Slot?>().FirstOrDefault() ?? return
+    ```
+    `Max`、`MinBy`、`JsonSerializer.Deserialize` 这类没有东西可给时抛异常的，照常能用。泛型代码里的 T 不知道是不是 class 时，同样是错误：`items.FirstOrDefault()` 要 T 有 `class` 约束，或者自己给值。
+  - `TryGetValue` 返回 `false` 时不能读 `out` 出来的值（见“out / ref 参数”）。
+  - `new KeyValuePair<int, Slot>()` 是错误，写出它的值。
+- `new Cell()` 照旧是错误（见“构造”）：`init` 要两个实参，写 `new Cell(0, 0)`。
+- 编译器看不出来的：返回数组的 .NET 函数（`ArrayPool<Slot>.Shared.Rent(4)`、`GC.AllocateArray`），元素是全零，用之前自己填。
 
 ## 循环与区间（ADR-0010、ADR-0022）
 

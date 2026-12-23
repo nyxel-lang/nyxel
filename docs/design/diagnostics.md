@@ -253,7 +253,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2061` | `x is T` 永远不成立：两个类型没有继承或接口关系 | `"a" is int` |
 | `NYX2062` | `is` 后面写了 `T?`：`is` 本来就只在不是 null 时成立 | `x is Enemy?` 写成 `x is Enemy` |
 | `NYX2063` | 对不会是 null 的值类型用 `??`、`?.`、`??=`、`== null`（不可空的引用类型上是多余，以后给警告，ADR-0041） | `count ?? 0`（`count: int`） |
-| `NYX2064` | 元素是 class、接口、数组或 Nyxel 的 struct 的数组直接 `new`，元素一开始是 null 或跳过了 `init`（ADR-0023） | `new array<Enemy>(16)` 写成 `array<Enemy?>`，或者用 `element` 给出每个元素 |
+| `NYX2064` | 数组直接 `new`，而元素一开始的 null 或全零不是元素类型允许的值（ADR-0023、ADR-0057）：class、接口、数组，不知道是什么的 T，有非空字段、非零初始值、`init` 不只是存参数的 struct。消息说明是哪个字段、为什么 | `new array<Enemy>(16)` 写成 `array<Enemy?>`，或者用 `element` 给出每个元素 |
 | `NYX2065` | `throw` 的不是异常 | `throw "oops"` 写成 `throw new InvalidOperationException("oops")` |
 | `NYX2066` | 整数相除的结果没写 `as` 就当浮点或 `decimal` 用（ADR-0042）：小数部分已经丢了。相除之后再做整数的加减乘、取余、取负也算；中间隔着调用、`as`、移位的不算。只有字面量的是 `NYX2054` | `let ratio: float = kills / total` 写成 `kills as float / total`；确实要整除写 `(kills / total) as float` |
 | `NYX2067` | `not` 后面跟着比较或 `is`，而它只管到紧跟着的那个值（优先级同 C# 的 `!`，ADR-0010、ADR-0042），那个值又不是 `bool` | `not hp > 0` 写成 `hp <= 0` 或 `not (hp > 0)`；`not x is T` 写成 `x is not T` |
@@ -268,7 +268,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2076` | 访问器上的可见性不合规则（同 C#）：只能写 `private` / `protected`，只能写在一个访问器上，属性要有 `get` 和 `set`，要比属性本身更严 | `property P: int = 0 { get private set }`（P 本身就是私有的）写成 `public property` |
 | `NYX2077` | struct 的成员或访问器写了 `protected`（struct 不能被继承） |  |
 | `NYX2078` | class 的函数写了 `var self`（ADR-0008：只有 struct 的函数能写） | `func F(var self)` 写成 `func F(self)` |
-| `NYX2079` | struct 直接或经别的 struct 包含自己（`S?` 也算） | `struct Node { var next: Node? = null }`：把它改成 class |
+| `NYX2079` | struct 直接或经别的 struct 包含自己（`S?`、`KeyValuePair<int, S>` 也算） | `struct Node { var next: Node? = null }`：把它改成 class |
 | `NYX2080` | 在 struct 的副本上改（ADR-0032、ADR-0044）：属性、普通索引器、函数返回的 struct 上给字段或属性赋值、调用 `var self` 函数。检查以后收窄成 struct 的变量也算（ADR-0055）：`Health?` 检查过 null，接口、`object` 检查过 `is Cooldown`；声明的类型有的函数除外。消息说明副本是怎么来的 | `self.healths[0].Damage(5)`：先 `var h = self.healths[0]`，改完写回 |
 | `NYX2081` | 改只读的 struct（ADR-0008、ADR-0032、ADR-0044）：`let` 局部变量和字段、参数、`for` 的变量、`self` 函数和 `get` 里的 `self`；也包括在这些值上调用没标 `readonly`、又不用返回值的 C# 方法。可能是 struct 的类型参数的值也算（ADR-0052 决策 5）：调用接口里 `var self` 的函数，不用返回值地调用 .NET 接口的函数 | `let h = new Health()` 后 `h.Damage(5)`：写成 `var h` |
 | `NYX2082` | 要编译期常量的地方不是常量（ADR-0038）：enum case 的值、参数的默认值、`is` 后面 enum 里的 `static let`（ADR-0045）。引用了初始值不是常量表达式的 `static let` 时说明是哪一个 | `case A = Config.Seed`（`static let Seed: int = Environment.TickCount`）；`func F(n: int = Math.Max(1, 2))` |
@@ -301,7 +301,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2109` | 函数名当值用（ADR-0017）时，没有一个重载的参数和返回类型合得上函数类型 | `let f: func(int) -> int = Math.Max` |
 | `NYX2110` | 调用 `func(...)` 类型的值时写了带名字的实参（ADR-0049：它的参数没有名字，按位置传）；C# 声明的委托不报 | `subtract(arg1 = 5, arg2 = 3)` |
 | `NYX2111` | 泛型函数的类型实参从实参推不出来（同 C# 的 CS0411）；消息给出写类型实参的写法。lambda 的体用已经推出的参数类型绑定有错时，报的是那个错 | `Array.Empty()` |
-| `NYX2112` | 类型实参不满足约束（`class`、`struct`、`unmanaged`、`new()`、基类和接口，同 C# 的 CS0452、CS0453、CS0310、CS0311 等），调用的泛型函数和写出的泛型类型（`Pool<int>`）都查；或者是 `T?`、可能是 null 的类型参数，而约束排除了 null（ADR-0031，C# 只警告 CS8631、CS8714）。`new()` 只接受 Nyxel 能写 `new X()` 的类型（ADR-0053 决策 2）：写了带参数 `init` 的 Nyxel struct、enum、`T?`、只有 `struct` 约束的类型参数都不行 | `Enum.Parse<string>("a")`、`Make<Hp>()`（`Hp` 只有 `init(v: int)`） |
+| `NYX2112` | 类型实参不满足约束（`class`、`struct`、`unmanaged`、`new()`、基类和接口，同 C# 的 CS0452、CS0453、CS0310、CS0311 等），调用的泛型函数和写出的泛型类型（`Pool<int>`）都查；或者是 `T?`、可能是 null 的类型参数，而约束排除了 null（ADR-0031，C# 只警告 CS8631、CS8714）。`new()` 只接受 Nyxel 能写 `new X()` 的类型（ADR-0053 决策 2）：写了带参数 `init` 的 Nyxel struct、enum、`T?`、只有 `struct` 约束的类型参数、全零不合法的 C# struct（`KeyValuePair<int, Enemy>`，ADR-0057）都不行 | `Enum.Parse<string>("a")`、`Make<Hp>()`（`Hp` 只有 `init(v: int)`） |
 | `NYX2113` | 名字后面写的类型实参个数，没有一个同名的泛型函数对得上（同 C# 的 CS0305），或者写在了不是函数的成员上 | `Array.Empty<int, int>()` |
 | `NYX2114` | 看得见的同名扩展都不是给点前面这个值的类型的（ADR-0051，同 C# 的 CS1929）：接收者只原样、当基类或接口、装箱传进去，不转成别的数值类型，也不包装成 `T?`；要 `as` 才转得过去时，消息给出写法 | `let n: long = 5` 后 `n.Twice()`（`Twice(this int)`）：写 `(n as int).Twice()` |
 | `NYX2115` | 类型没有这个成员，没导入的命名空间里有接得住这个值的同名扩展（ADR-0051）；消息给出该加的 `import` | 没写 `import System.Linq` 就用 `list.Where(...)` |
@@ -347,6 +347,8 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2155` | `init` 里读了还没赋值的字段或自动属性，在 lambda 里读也算（ADR-0056）。一个字段只在最先用到的地方报一次；`init` 从头到尾没给它赋值的只报 NYX2050 | `self.label = self.weapon.Name` 写在 `self.weapon = weapon` 前面 |
 | `NYX2156` | `init` 里字段还没全部赋值，就调用了本类自己的函数、计算属性（ADR-0056）；struct 从 `object` 得到的函数也算。消息列出还差哪些字段，建议挪到赋值之后，或者写成 `static func` | `self.label = self.Describe()`，`label` 或别的字段还没赋值 |
 | `NYX2157` | struct 的 `init` 里字段还没全部赋值，就把 `self` 当值用（ADR-0056）：得到的是副本，以后赋的值不在里面。调用扩展函数也算 | `all.Add(self)` 写在 `self.Name = name` 前面 |
+| `NYX2158` | .NET 的函数、属性没有东西可给时给出全零的值，而那个类型的全零不合法（ADR-0057 决策 2）；交给 lambda 参数的也算。消息说明为什么不合法、怎么改 | `slots.GetValueOrDefault(7)`（`Slot` 有 `string` 字段）写成 `slots.GetValueOrDefault(7, empty)` |
+| `NYX2159` | `new` 一个 C# 的 struct 得到全零，而它里面存着全零不合法的类型（ADR-0057 决策 4） | `new KeyValuePair<int, Enemy>()` 写成 `new KeyValuePair<int, Enemy>(1, enemy)` |
 
 ## 不在语法阶段报的
 

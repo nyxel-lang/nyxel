@@ -18,7 +18,7 @@ internal static class Constraints
     /// so it doesn't change which overload is chosen.
     /// </summary>
     public static (TypeParameterSymbol Parameter, TypeSymbol Argument, string Reason)? Problem(
-        ImmutableArray<TypeParameterSymbol> parameters, ImmutableArray<TypeSymbol> arguments, Func<TypeSymbol, TypeSymbol> map)
+        ImmutableArray<TypeParameterSymbol> parameters, ImmutableArray<TypeSymbol> arguments, Func<TypeSymbol, TypeSymbol> map, ZeroValues zeros)
     {
         for (var i = 0; i < parameters.Length; i++)
         {
@@ -39,12 +39,13 @@ internal static class Constraints
             {
                 return (parameter, argument, "it must be a struct with no references in it (no class, string or array, also in its fields)");
             }
-            if (parameter.HasConstructorConstraint && !CanCreateWithoutArguments(argument))
+            if (parameter.HasConstructorConstraint && !CanCreateWithoutArguments(argument, zeros))
             {
                 return (parameter, argument, argument switch
                 {
                     TypeParameterSymbol => $"'new()' needs '{argument.Name}' to have the constraint 'new()' too (ADR-0053)",
                     { IsValueType: true } when IsNyxelType(argument) => "a Nyxel struct with an 'init' that takes parameters can only be made through it, so it needs a public 'init' without parameters (ADR-0053)",
+                    { TypeKind: TypeKind.Struct } => $"'new()' makes it all zeros, and {zeros.Problem(argument)} (ADR-0057)",
                     { TypeKind: TypeKind.Enum } or SourceNamedTypeSymbol { IsDataEnum: true } => "an enum's values are its cases, not created with 'new'",
                     _ => "it must have a public 'init' without parameters, and not be abstract",
                 });
@@ -126,19 +127,25 @@ internal static class Constraints
 
     /// <summary>
     /// For the <c>new()</c> constraint (ADR-0053): a type that Nyxel can write <c>new X()</c> for. A class that isn't
-    /// abstract with a public <c>init</c> without parameters; a C# struct; a Nyxel struct without an <c>init</c>, or
+    /// abstract with a public <c>init</c> without parameters; a C# struct, whose <c>new()</c> is all zeros unless it
+    /// declares one, so what it holds must take them (ADR-0057); a Nyxel struct without an <c>init</c>, or
     /// with a public one without parameters (one with parameters must be gone through); a type parameter with
     /// <c>new()</c> itself. Not an enum, whose values are its cases, nor a <c>T?</c>.
     /// </summary>
-    public static bool CanCreateWithoutArguments(TypeSymbol type) => type switch
+    public static bool CanCreateWithoutArguments(TypeSymbol type, ZeroValues zeros) => type switch
     {
         TypeParameterSymbol parameter => parameter.HasConstructorConstraint,
-        NamedTypeSymbol { TypeKind: TypeKind.Struct } named when !IsNyxelType(named) => true,
+        NamedTypeSymbol { TypeKind: TypeKind.Struct } named when !IsNyxelType(named) => HasOwnParameterlessConstructor(named) || zeros.Problem(named) is null,
         NamedTypeSymbol { TypeKind: TypeKind.Struct } named => named.OriginalDefinition is SourceNamedTypeSymbol { IsDataEnum: false } && HasPublicInitWithoutParameters(named),
         NamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false, IsStatic: false } named =>
             named.OriginalDefinition is not SourceNamedTypeSymbol { IsDataEnum: true } && HasPublicInitWithoutParameters(named),
         _ => false,
     };
+
+    /// <summary>Whether a C# struct declares a constructor without parameters; otherwise <c>new S()</c> is all zeros.</summary>
+    public static bool HasOwnParameterlessConstructor(NamedTypeSymbol type) =>
+        type.GetMembers(MethodSymbol.ConstructorName).OfType<MethodSymbol>()
+            .Any(c => !c.IsStatic && c.Parameters.Length == 0 && c.OriginalDefinition is not MetadataMethodSymbol { RoslynSymbol.IsImplicitlyDeclared: true });
 
     private static bool HasPublicInitWithoutParameters(NamedTypeSymbol type) =>
         type.GetMembers(MethodSymbol.ConstructorName).OfType<MethodSymbol>().Any(c => !c.IsStatic && c.Parameters.Length == 0 && c.Accessibility == Accessibility.Public);

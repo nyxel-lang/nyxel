@@ -66,7 +66,7 @@ Nyxel：.NET 10 上的游戏脚本语言，编译成普通 .NET 程序集，由 
 
 - Bash heredoc 里的反斜杠会被折叠（连 `<<'EOF'` 也一样），含 `\` 的内容用 Write / Edit 工具写；heredoc 里有不成对的单引号（`C#'s`）时整条命令解析失败。python 补丁脚本用 Write 写成文件（放 build/tmp/）再运行。python 补丁里的 `tools\\vscode` 会变成 `\v`（垂直制表符），断言照样通过、悄悄写坏文件；文档里的路径能写正斜杠就写正斜杠。python 补丁用 `read_bytes` / `write_bytes`，`write_text` 在 Windows 上会把 LF 写成 CRLF。
 - Bash 工具里的 `cd` 会保留到后面的调用（工作目录跟着变）：要在子目录里跑命令就用 `(cd dir && ...)` 子 shell，或者用绝对路径。
-- 本机 dotnet 和 Roslyn 的输出是中文（跟随 UI 语言）：`dotnet test` 的结果行是“已通过! - 失败: 0，通过: N”，grep 用“通过 / 失败”。
+- 本机 dotnet 和 Roslyn 的输出是中文（跟随 UI 语言）：`dotnet test` 的结果行是“已通过! - 失败: 0，通过: N”，grep 用“通过 / 失败 / 中止”，并看退出码（测试进程崩溃时也显示“已通过!”）。
 - 和 C# 相同的语法（字面量、转义等）不凭记忆实现：用 Roslyn（测试项目可以直接引用）做对照测试，见 CSharpLiteralTests。
 - 生成 C# 时的 `#line` 规则和包装 Roslyn 诊断消息的写法见 docs/design/debug-mapping.md，不照做列号会错、消息会变成中文。
 - 文本里出现“反斜杠 + u + 四位十六进制”这种 Unicode 转义时，生成内容时就会被解码成字符本身。文档里描述这类转义用文字，写完回读确认。C# 代码里要这类字符时写成 `(char)0xFEFF`，不写字符字面量的转义（Write 工具写 Lexer 时真的把 BOM 写进了源码）。

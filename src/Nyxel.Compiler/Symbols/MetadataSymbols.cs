@@ -281,6 +281,7 @@ internal sealed class MetadataNamedTypeSymbol(SymbolTable table, CodeAnalysis.IN
     private readonly Dictionary<string, ImmutableArray<Symbol>> _membersByName = [];
     private ImmutableArray<Symbol> _members;
     private ImmutableArray<TypeParameterSymbol> _typeParameters;
+    private ImmutableArray<TypeSymbol> _storedTypeArguments;
     private Dictionary<string, ImmutableArray<ExtensionBlockMember>>? _blockMembers;
     private HashSet<CodeAnalysis.IMethodSymbol>? _accessorImplementations;
 
@@ -314,6 +315,26 @@ internal sealed class MetadataNamedTypeSymbol(SymbolTable table, CodeAnalysis.IN
                 _typeParameters = [.. type.TypeParameters.Select(p => (TypeParameterSymbol)table.GetType(p))];
             }
             return _typeParameters;
+        }
+    }
+
+    /// <summary>
+    /// What a value of this generic struct holds of its type arguments, in its private fields too: <c>T</c> itself, or
+    /// another struct with <c>T</c> in it (<c>KeyValuePair&lt;K, V&gt;</c>). Not what it refers to (<c>T[]</c>). Roslyn
+    /// reads the private fields of a struct for this kind of question.
+    /// </summary>
+    public ImmutableArray<TypeSymbol> StoredTypeArguments
+    {
+        get
+        {
+            if (_storedTypeArguments.IsDefault)
+            {
+                _storedTypeArguments = [.. type.GetMembers().OfType<CodeAnalysis.IFieldSymbol>()
+                    .Where(f => !f.IsStatic && f.RefKind == CodeAnalysis.RefKind.None
+                        && f.Type is CodeAnalysis.ITypeParameterSymbol or CodeAnalysis.INamedTypeSymbol { IsValueType: true, TypeArguments.Length: > 0 })
+                    .Select(f => table.GetType(f.Type))];
+            }
+            return _storedTypeArguments;
         }
     }
 

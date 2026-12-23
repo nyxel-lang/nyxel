@@ -153,6 +153,10 @@ internal sealed partial class MethodBinder
             Report(DiagnosticDescriptors.AmbiguousCall, syntax.Name, SymbolDisplay.Format(fitting[0].Property), SymbolDisplay.Format(fitting[1].Property));
             return receiver is null ? Bad(syntax) : Bad(syntax, receiver);
         }
+        if (!CheckGivesNoInvalidZeros(best.Property, syntax))
+        {
+            return receiver is null ? Bad(syntax) : Bad(syntax, receiver);
+        }
         return new BoundPropertyAccess(syntax, receiver, best.Property);
     }
 
@@ -244,6 +248,10 @@ internal sealed partial class MethodBinder
             var resolved = Resolve(syntax, group.Name, methods.CastArray<Symbol>(), withReceiver, quiet: true, out var noneApplies);
             if (resolved is { Member: MethodSymbol method })
             {
+                if (!CheckGivesNoInvalidZeros(method, ((MemberAccessExpressionSyntax)group.Syntax).Name))
+                {
+                    return Bad(syntax);
+                }
                 var call = new BoundCall(syntax, null, method, resolved.Arguments);
                 return CheckRefReceiver(call, receiver) ? call : Bad(syntax, call);
             }
