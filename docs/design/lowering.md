@@ -79,6 +79,7 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
 - **`for x in 集合`** 是 C# 的 `foreach`，头部同样分两行。
 - **`T?`**：值类型的是 `int?`（`Nullable<int>`）；引用类型的就是 `T` 本身，生成的 C# 关着可空标注（`#nullable disable`）。值转成 `int?` 和 `null` 转成 `T?` 都写成强制转换 `(int?)x`、`(string)null`，同数值转换：C# 选重载时 `null` 没有类型。
 - **收窄后的读取**：Binder 给读到的局部变量、参数记上收窄后的类型，和声明的类型不同时写成强制转换：`((int)value) + 1`、`((global::Game.Pickup)other).Collect()`。引用类型从 `T?` 收窄成 `T` 是同一个 C# 类型，不写。赋值的左边用声明的类型，不转换。
+  - 接口、`object` 的变量收窄成 struct 以后（ADR-0055），`((global::Cooldown)c)` 是拆箱出来的副本，只在需要 struct 的值时才这样写。声明的类型有的成员写成 `c.Tick()`，继承来的写成 `((global::IBase)c).M()`；转换成接口写 `c` 或 `((global::IReset)c)`，都是原来的对象。
 - **和 null 有关的写法**：`x == null` / `x != null` 是 `x is null` / `x is not null`（不调用重载的 `==`，ADR-0023）；`x is T` 照写；`??`、`??=`、`a ?? throw e` 照写。
 - **`?.`**：Binder 把 `a?.B.C()` 绑成“接收者 `a`”加“在一个占位的接收者上做 `.B.C()`”，降级时占位的接收者写成空，正好拼成 C# 的 `a?.B.C()`，短路的范围和 C# 一样。
   - 占位的接收者只经过一串接收者就能走到时才这样写（`OnReceivers`）。扩展调用、扩展属性、enum 的函数把它当实参（`Enumerable.Count(a)`），C# 的 `?.` 写不出来，就先测一次、存进临时变量：`a is { } __nyxel_value1 ? (int?)global::System.Linq.Enumerable.Count<int>(__nyxel_value1) : null`，结果是值类型时转成 `T?`，另一边的 `null` 才有类型。`a` 只求值一次，短路的范围同上。没有返回值的写成一条语句 `if (a is { } __nyxel_value1) ...;`。

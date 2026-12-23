@@ -679,7 +679,7 @@ public static class DiagnosticDescriptors
         Error("NYX2079", "'{0}' contains itself through '{1}': a struct holds its fields in place, so it can't contain itself. Make one of the structs a class.");
 
     public static readonly DiagnosticDescriptor ChangesStructCopy =
-        Error("NYX2080", "{0} changes '{1}', which is a copy of the struct, so the change would be lost. Store it in a 'var', change that, and assign it back.");
+        Error("NYX2080", "{0} changes '{1}', which {2}, so the change would be lost. Store it in a 'var', change that, and assign it back.");
 
     public static readonly DiagnosticDescriptor ChangesReadOnlyStruct =
         Error("NYX2081", "{0} changes '{1}', which {2}.");

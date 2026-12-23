@@ -1,0 +1,12 @@
+its own field: 5, the interface's property: 5
+call and set: 5 left, scale 3
+in the object: 7
+T: 4 left, scale 1
+parameters: 3 left, scale 1
+T: 9 left, scale 1
+match: 9 left, scale 1
+still the same object: 6 left, scale 1
+reset: 10 left, scale 1
+function value: 9 left, scale 1
+copy: 3 left, scale 1
+not the copy: 9 left, scale 1

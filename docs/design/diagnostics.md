@@ -269,7 +269,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2077` | struct 的成员或访问器写了 `protected`（struct 不能被继承） |  |
 | `NYX2078` | class 的函数写了 `var self`（ADR-0008：只有 struct 的函数能写） | `func F(var self)` 写成 `func F(self)` |
 | `NYX2079` | struct 直接或经别的 struct 包含自己（`S?` 也算） | `struct Node { var next: Node? = null }`：把它改成 class |
-| `NYX2080` | 在 struct 的副本上改（ADR-0032、ADR-0044）：属性、普通索引器、函数返回的 struct 上给字段或属性赋值、调用 `var self` 函数 | `self.healths[0].Damage(5)`：先 `var h = self.healths[0]`，改完写回 |
+| `NYX2080` | 在 struct 的副本上改（ADR-0032、ADR-0044）：属性、普通索引器、函数返回的 struct 上给字段或属性赋值、调用 `var self` 函数。检查以后收窄成 struct 的变量也算（ADR-0055）：`Health?` 检查过 null，接口、`object` 检查过 `is Cooldown`；声明的类型有的函数除外。消息说明副本是怎么来的 | `self.healths[0].Damage(5)`：先 `var h = self.healths[0]`，改完写回 |
 | `NYX2081` | 改只读的 struct（ADR-0008、ADR-0032、ADR-0044）：`let` 局部变量和字段、参数、`for` 的变量、`self` 函数和 `get` 里的 `self`；也包括在这些值上调用没标 `readonly`、又不用返回值的 C# 方法。可能是 struct 的类型参数的值也算（ADR-0052 决策 5）：调用接口里 `var self` 的函数，不用返回值地调用 .NET 接口的函数 | `let h = new Health()` 后 `h.Damage(5)`：写成 `var h` |
 | `NYX2082` | 要编译期常量的地方不是常量（ADR-0038）：enum case 的值、参数的默认值、`is` 后面 enum 里的 `static let`（ADR-0045）。引用了初始值不是常量表达式的 `static let` 时说明是哪一个 | `case A = Config.Seed`（`static let Seed: int = Environment.TickCount`）；`func F(n: int = Math.Max(1, 2))` |
 | `NYX2083` | enum case 的值经过别的 case 又用到自己 | `case A = E.B as int` 和 `case B = E.A as int` |

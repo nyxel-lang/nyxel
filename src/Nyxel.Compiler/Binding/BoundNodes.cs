@@ -336,9 +336,12 @@ internal sealed class BoundArrayAccess(SyntaxNode syntax, BoundExpression array,
 /// </summary>
 internal sealed record BoundArgument(ParameterSymbol Parameter, BoundExpression Value, string? Name);
 
-/// <summary>A call; the receiver is null for a static function.</summary>
-internal sealed class BoundCall(SyntaxNode syntax, BoundExpression? receiver, MethodSymbol method, ImmutableArray<BoundArgument> arguments)
-    : BoundExpression(syntax, method.ReturnType)
+/// <summary>
+/// A call; the receiver is null for a static function. The type is the function's return type, except for an
+/// interface's function called in place of the struct's that implements it (ADR-0055), whose type may drop a <c>?</c>.
+/// </summary>
+internal sealed class BoundCall(SyntaxNode syntax, BoundExpression? receiver, MethodSymbol method, ImmutableArray<BoundArgument> arguments, TypeSymbol? type = null)
+    : BoundExpression(syntax, type ?? method.ReturnType)
 {
     public BoundExpression? Receiver { get; } = receiver;
 

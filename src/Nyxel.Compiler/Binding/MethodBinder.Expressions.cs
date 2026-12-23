@@ -629,7 +629,9 @@ internal sealed partial class MethodBinder
         {
             SourceEnumCaseSymbol { ContainingType.IsDataEnum: true } @case => EnumCaseValue(syntax, @case),
             FieldSymbol field => new BoundFieldAccess(syntax, instance, field),
-            PropertySymbol property => new BoundPropertyAccess(syntax, instance, property),
+            PropertySymbol property => OnDeclaredType(instance, property) is var (variable, declared)
+                ? new BoundPropertyAccess(syntax, variable, declared)
+                : new BoundPropertyAccess(syntax, instance, property),
             _ => Bad(syntax, receiver),
         };
     }

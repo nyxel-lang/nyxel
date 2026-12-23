@@ -68,9 +68,17 @@ internal sealed partial class MethodBinder
         return new BoundBinary(syntax, operatorKind, left, right, type);
     }
 
-    /// <summary>A numeric or enum conversion, folded when the value is a constant (a value out of range is an error, as in C#).</summary>
+    /// <summary>
+    /// A conversion. A numeric or enum one is folded when the value is a constant (a value out of range is an error, as
+    /// in C#). A variable checked to be a struct isn't taken out of its box to be boxed again: the interface or
+    /// <c>object</c> it becomes is the object the variable holds (ADR-0055).
+    /// </summary>
     private BoundExpression MakeConversion(SyntaxNode syntax, BoundExpression operand, ConversionKind kind, TypeSymbol type, bool isExplicit)
     {
+        if (kind == ConversionKind.Boxing && AsDeclared(operand) is not null)
+        {
+            return new BoundConversion(syntax, ReadAs(operand, type), ConversionKind.ImplicitReference, type, isExplicit: false);
+        }
         if (operand.ConstantValue is not { } value || kind is not (ConversionKind.ImplicitNumeric or ConversionKind.ExplicitNumeric or ConversionKind.ExplicitEnum))
         {
             return new BoundConversion(syntax, operand, kind, type, isExplicit);

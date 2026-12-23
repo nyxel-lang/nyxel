@@ -260,6 +260,20 @@ internal sealed class SymbolTable
         CodeAnalysis.RefKind.RefReadOnly => RefKind.In,
         _ => RefKind.None,
     };
+
+    /// <summary>
+    /// Whether <paramref name="member"/> is what its type implements the interface's member with. A public function
+    /// with the interface's name and parameters isn't when the type has an explicit implementation beside it. Both are
+    /// definitions.
+    /// </summary>
+    internal static bool Implements(CodeAnalysis.ISymbol member, CodeAnalysis.ISymbol interfaceMember)
+    {
+        var same = CodeAnalysis.SymbolEqualityComparer.Default;
+        return member.ContainingType.AllInterfaces
+            .Where(i => same.Equals(i.OriginalDefinition, interfaceMember.ContainingType))
+            .SelectMany(i => i.GetMembers(interfaceMember.Name))
+            .Any(m => same.Equals(m.OriginalDefinition, interfaceMember) && same.Equals(member.ContainingType.FindImplementationForInterfaceMember(m), member));
+    }
 }
 
 internal sealed class MetadataNamedTypeSymbol(SymbolTable table, CodeAnalysis.INamedTypeSymbol type) : NamedTypeSymbol
@@ -549,6 +563,10 @@ internal sealed class MetadataMethodSymbol(SymbolTable table, CodeAnalysis.IMeth
         method.OverriddenMethod is { } overridden ? table.GetMember(overridden.OriginalDefinition) as MethodSymbol : null;
 
     public override bool IsExtensionMethod => method.IsExtensionMethod;
+
+    /// <summary>Whether this is what runs when the interface's function is called on a value of the type; both are definitions.</summary>
+    internal bool Implements(MethodSymbol declared) =>
+        declared is MetadataMethodSymbol other && SymbolTable.Implements(method, other.RoslynSymbol);
 }
 
 internal sealed class MetadataParameterSymbol(SymbolTable table, CodeAnalysis.IParameterSymbol parameter, Symbol containingSymbol) : ParameterSymbol
@@ -599,6 +617,8 @@ internal sealed class MetadataPropertySymbol(SymbolTable table, CodeAnalysis.IPr
 {
     private ImmutableArray<ParameterSymbol> _parameters;
 
+    public CodeAnalysis.IPropertySymbol RoslynSymbol => property;
+
     public override string Name => property.Name;
 
     public override Accessibility Accessibility => SymbolTable.ToAccessibility(property.DeclaredAccessibility);
@@ -644,6 +664,10 @@ internal sealed class MetadataPropertySymbol(SymbolTable table, CodeAnalysis.IPr
 
     /// <summary>An <c>init</c> setter only works in <c>with</c> (ADR-0027), so it doesn't count here.</summary>
     public override bool HasSetter => property.SetMethod is { IsInitOnly: false } setter && IsAccessible(setter);
+
+    /// <summary>As <see cref="MetadataMethodSymbol.Implements"/>, for a property or indexer.</summary>
+    internal bool Implements(PropertySymbol declared) =>
+        declared is MetadataPropertySymbol other && SymbolTable.Implements(property, other.RoslynSymbol);
 
     private static bool IsAccessible(CodeAnalysis.IMethodSymbol accessor) =>
         accessor.DeclaredAccessibility is CodeAnalysis.Accessibility.Public or CodeAnalysis.Accessibility.Protected or CodeAnalysis.Accessibility.ProtectedOrInternal;

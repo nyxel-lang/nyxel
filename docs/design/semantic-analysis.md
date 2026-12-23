@@ -241,7 +241,12 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
   - 给字段或属性赋值（含复合赋值、`??=`）、调用 Nyxel 的 `var self` 函数时，接收者是 struct 就查它；只读的报 NYX2081，副本报 NYX2080，消息说明是哪一段、为什么、怎么改。class 的值不查：改的是对象。
   - 字段访问沿着接收者往外找：class 的字段是存储，struct 的字段跟着所在的 struct。数组元素是存储；返回 `ref` 的索引器和函数（`Span<T>`）是存储，`ref readonly` 是只读（读元数据的 `ReturnRefKind`）。
   - struct 的 `self` 函数和 `get` 里的 `self` 是只读的，`var self` 函数、`set`、`init` 里能改（`SourceMethodSymbol.IsReadOnly`，降级成 C# 的 `readonly` 也用它）。
-  - 检查过的 `S?` 局部变量读出来是 `Nullable<S>` 里那个值的副本，改它报 NYX2080（原来给它的字段赋值报“还不支持”）。
+  - 收窄过的变量（局部变量、参数、扩展的 `self`）读成 struct 是副本，改它报 NYX2080：检查过的 `S?` 是 `Nullable<S>` 里那个值的副本，检查成 struct 的接口、`object`、T 是拆箱出来的副本。
+- **接口、`object`、T 的变量检查成 struct**（ADR-0055，`MethodBinder.Structs.cs` 的 `AsDeclared`）：能用声明的类型做的，绑定成对声明的类型的操作，不拆箱。
+  - 成员：先照常在收窄后的 struct 上查找、选重载，选中以后 `OnDeclaredType` 在声明的类型里找它实现（或重写）的那个成员，找到就换成“变量读作声明的类型”加这个成员，实参换成它的参数（C# 的实现可以给参数起别的名字）。`BoundCall` 的类型仍是 struct 的函数的返回类型：接口写 `string?`、实现写 `string` 时，`c.Name()` 还是 `string`。
+  - 怎么算“实现”（`IsImplementedBy`）：同一个函数、重写链上的，或者 public、参数和返回类型在 .NET 里相同的同名函数。元数据里的 struct 再问 Roslyn 的 `FindImplementationForInterfaceMember`：显式实现旁边的同名公开函数不算。属性还要接口的 `get` / `set` 不比 struct 的少，否则赋值时用的是 struct 自己的。
+  - 声明的类型是 T 时，接收者读作 T，不读作接口：转成接口会装箱出另一个对象。
+  - 转换：`MakeConversion` 遇到装箱转换、操作数又是这样的变量时，改成把变量直接读作目标类型（引用转换）。
   - C# 里没标 `readonly` 的 struct 方法（`MethodSymbol.IsReadOnly` 读 Roslyn 的同名属性）只在单独成一条语句、值没用上时查（`BindExpressionStatement` 里的 `CheckUnusedCall`，ADR-0032 决策 3）。
 
 ### enum 和常量（2026-11-12，ADR-0024、ADR-0029、ADR-0038、ADR-0040、ADR-0045）
@@ -458,7 +463,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - `unmanaged` 约束对 .NET 的泛型 struct（`KeyValuePair<int, int>`）只看类型实参是不是 unmanaged，不看它的字段。
 - `async` lambda、`async func(...)` 类型、带 `ref` / `out` 参数的函数类型、lambda 参数上的 `ref` 和默认值报 NYX2001。enum 的函数、struct 的 `var self` 函数当值也报 NYX2001。
 - lambda 用到 `Span<T>` 这类 ref struct 的局部变量：C# 不允许（CS8175），还没有 Nyxel 自己的检查，按 NYX2053 内部错误出来。
-- 接口或 `object` 的变量收窄成 struct 以后（`if c is Cooldown { ... }`），读到的是拆箱出来的副本，还没有按副本查（`Health?` 检查过 null 的查了，NYX2080）：`c.Tick()`（`var self`）不报错，改动悄悄丢掉；`c.Left = 3` 到 Roslyn 报 CS0445，按 NYX2053 内部错误出来。两种都该报 NYX2080。
+- 接口、`object` 的变量收窄成 C# 的 struct 以后（ADR-0055），它没标 `readonly` 的方法和接口的函数对不上时（默认值不同；接口是经协变转换来的，返回类型不同），当作 struct 自己的方法：不用返回值报 NYX2080，用了返回值就在副本上调用（ADR-0032 决策 3）。
 - C# 的 `[NotNullWhen]` 这类特性不读：`if string.IsNullOrEmpty(s) { return }` 之后 `s` 仍是 `string?`。收窄只来自 ADR 列的几种写法。
 - 带数据的 enum 里，case 名和它自己的数据项同名（`case Score(Score: int)`）、和 union 的成员同名（`Value`、`HasValue`、`TryGetValue`），或者 enum 自己的成员叫这些名字时，生成的 C# 编不过（C# 的成员不能和所在类型同名），按 NYX2053 内部错误出来。要么改名规则，要么补一条 Nyxel 自己的检查，碰到再定。
 - 公开的成员用了 `internal` 的类型（`public func F(e: Element)`，`Element` 没写 `public`）还没有检查，到 Roslyn 报 CS0051，按 NYX2053 内部错误出来。

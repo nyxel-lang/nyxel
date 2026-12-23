@@ -487,7 +487,7 @@ let d = Slime.Distance(a, b)        // 静态函数通过类型名调用
   | `Span<T>` 的元素、返回 `ref` 的函数（`world.Get<T>(e)`） | 原来的存储 | 能，`let` 的 `Span` 也能 |
   | `ReadOnlySpan<T>` 的元素、返回 `ref readonly` 的函数 | 原来的存储，只读 | 不能 |
   | 属性、普通索引器（`list[i]`、`dict[key]`）、普通函数的返回值 | 副本 | 不能，改了会丢 |
-  | 检查以后收窄成 struct 的变量：`Health?` 检查过 null，接口、`object` 检查过 `is Health` | 取出来的副本 | 不能，`var` 也不能；先存进另一个 `var`，改完写回 |
+  | 检查以后收窄成 struct 的变量：`Health?` 检查过 null，`ICooldown`、`object` 检查过 `is Cooldown` | 取出来的副本 | 不能，`var` 也不能；先存进另一个 `var`，改完写回。接口里有的函数除外，见“类型检查与收窄” |
 
   ```nyxel
   let transforms = chunk.Get<Transform>()                  // Span<Transform>：直接指向引擎的内存
@@ -832,7 +832,7 @@ struct Cooldown : ICooldown {
 ```
 
 - 接口里写不带体的实例函数和属性（访问器不带体）；接口可以继承接口（`interface ILabel : IDescribable`）。
-- 接口函数写 `self` 表示实现不会改自己，写 `var self` 表示 struct 的实现可以改自己（同 Swift 的 `mutating`）：struct 只有对着接口里的 `var self` 才能用 `var self` 实现；class 照常写 `self`。接口类型的值是引用（struct 当接口用时装箱），`let c: ICooldown = cooldown` 之后 `c.Tick(dt)` 改的是装箱出来的对象，`let` 也能调。.NET 的接口没有这个标记，struct 用哪种实现都行，同 C#。
+- 接口函数写 `self` 表示实现不会改自己，写 `var self` 表示 struct 的实现可以改自己（同 Swift 的 `mutating`）：struct 只有对着接口里的 `var self` 才能用 `var self` 实现；class 照常写 `self`。接口类型的值是引用（struct 当接口用时装箱），`let c: ICooldown = cooldown` 之后 `c.Tick(dt)` 改的是装箱出来的对象，`let` 也能调，`if c is Cooldown` 检查以后也一样（ADR-0055）。.NET 的接口没有这个标记，struct 用哪种实现都行，同 C#。
 - 签名一样的同名成员，一个函数同时实现几个接口的，同 C#。
 - 待定（ADR-0052）：带体的函数（C# 8 的默认实现）、静态成员（含 `static abstract`）、显式实现（C# 的 `string IC.Value()`）；现在写了是编译错误。没有显式实现，两个接口有同名、签名不同的成员时没法同时实现，`IEnumerable<T>` 暂时实现不了。协变返回类型（`Clone() -> Cat`）也是待定。
 
@@ -1450,7 +1450,7 @@ if target == self.player { ... }         // class：是不是同一个对象
 - 和 `null` 比较见“空值”。
 - 待定：struct 自定义相等。
 
-## 类型检查与收窄（ADR-0010、ADR-0024、ADR-0040、ADR-0045）
+## 类型检查与收窄（ADR-0010、ADR-0024、ADR-0040、ADR-0045、ADR-0055）
 
 ```nyxel
 func OnHit(self, other: Collider) {
@@ -1466,6 +1466,21 @@ func OnHit(self, other: Collider) {
 
 - `x is T` 得到 bool；`x is not T` 是否定。`is` 后面只能写类型或 enum case。
 - 被检查的是局部变量或参数时自动收窄（同空值收窄的规则，被 lambda 捕获的 `var` 不收窄），不另起变量名。
+- 接口、`object` 的变量收窄成 struct 时（ADR-0055）：struct 的值当接口用时放在一个对象里，当 struct 用就要从里面复制一份出来。只有真的需要这个 struct 的值时才复制，其余都用原来的对象：
+  ```nyxel
+  var c: ICooldown = new Cooldown()   // Cooldown 是 struct
+  if c is Cooldown {
+      c.Tick(dt)                      // ICooldown 里有：在原来的对象上调用，和 if 外面一样
+      let again: ICooldown = c        // 转回接口或 object：还是原来的对象
+      let left = c.Left               // Cooldown 自己的成员：能读
+      c.Left = 3                      // 错误：改的是副本
+      var copy = c                    // 复制一份
+      copy.Left = 3
+      c = copy                        // 写回变量：换成一个新的对象
+  }
+  ```
+  - 看的是变量声明的类型有没有这个成员（函数、属性、索引器），包括它继承的接口里的。变量声明成 `object` 时没有 `Tick`，直接调用是错误，写 `(o as ICooldown).Tick(dt)`。
+  - 类型参数的变量同样：`T: ICooldown` 的变量检查成 `Cooldown` 以后，`Tick` 照旧在这个变量上调用。
 - `x is 类型.Case` 判断是不是某个 enum case（ADR-0024）：`if self.state is SlimeState.Idle`、`hit is not Damage.Heal`。只判断，不取数据，也不收窄；要数据写 `match`。`==` / `!=` 的一边直接写 case 名（`state == SlimeState.Idle`、`Key.Escape != key`）是编译错误，诊断给出 `is`（ADR-0040、ADR-0045），enum 里的别名也算 case 名；两个 enum 值之间照常 `==`。
 - 待定：不准同名（ADR-0036）加上只收窄局部变量，会不会逼人改名：写 samples 时观察（ADR-0040 决策 4）。
 

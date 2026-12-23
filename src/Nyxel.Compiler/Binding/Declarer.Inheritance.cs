@@ -529,7 +529,7 @@ internal sealed partial class Declarer
     /// kinds; for generic functions, the same number of type parameters, compared by position (<c>Pick&lt;T&gt;(x: T)</c>
     /// and <c>Pick&lt;U&gt;(x: U)</c> are one).
     /// </summary>
-    private static bool SameParameterTypes(MethodSymbol a, MethodSymbol b)
+    internal static bool SameParameterTypes(MethodSymbol a, MethodSymbol b)
     {
         if (a.Parameters.Length != b.Parameters.Length || a.TypeParameters.Length != b.TypeParameters.Length)
         {

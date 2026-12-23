@@ -1,0 +1,151 @@
+import System
+import System.Collections.Generic
+
+/// What a check such as 'c is Cooldown' does with a struct in an interface or an object (ADR-0055): what the declared
+/// type can do is done on the object itself, only a Cooldown that is asked for is a copy.
+interface ICooldown {
+    property Left: int { get }
+    property Scale: int {
+        get
+        set
+    }
+    func Tick(var self)
+    func Describe(self) -> string
+}
+
+interface IReset {
+    func Reset(var self)
+}
+
+struct Cooldown : ICooldown, IReset {
+    public var left: int = 10
+
+    public property Scale: int = 1 {
+        get
+        set
+    }
+
+    public property Left: int {
+        get = self.left
+    }
+
+    public func Tick(var self) {
+        self.left -= self.Scale
+    }
+
+    public func Reset(var self) {
+        self.left = 10
+    }
+
+    public func Describe(self) -> string = $"{self.left} left, scale {self.Scale}"
+}
+
+extension ICooldown {
+    public func TickTwice(self) {
+        self.Tick()
+        self.Tick()
+    }
+
+    public func TickIfCooldown(self) {
+        if self is Cooldown {
+            self.Tick()
+        }
+    }
+}
+
+class Program {
+    static func Print(name: string, cooldown: ICooldown) {
+        Console.WriteLine($"{name}: {cooldown.Describe()}")
+    }
+
+    static func TickIfCooldown(cooldown: ICooldown?) {
+        if cooldown is Cooldown {
+            cooldown.Tick()
+        }
+    }
+
+    static func TickObject(value: object) {
+        if value is Cooldown {
+            // An object has no Tick; it is still the same Cooldown as an ICooldown.
+            (value as ICooldown).Tick()
+            Program.TickIfCooldown(value)
+            Console.WriteLine($"in the object: {value.left}")
+        }
+    }
+
+    static func TickGeneric<T: ICooldown>(first: T) {
+        var cooldown = first
+        if cooldown is Cooldown {
+            cooldown.Tick()
+        }
+        Program.Print("T", cooldown)
+        // A T may be an ICooldown itself, and then it is the caller's object.
+        if first is Cooldown {
+            let same: ICooldown = first
+            same.Tick()
+        }
+    }
+
+    static func TickIf<T: ICooldown>(cooldown: ICooldown) {
+        if cooldown is T {
+            cooldown.Tick()
+        }
+    }
+
+    static func Main() {
+        let a: ICooldown = new Cooldown()
+        a.Tick()
+        if a is Cooldown {
+            a.Tick()
+            a.Scale = 2
+            a.Scale += 1
+            a.Tick()
+            Console.WriteLine($"its own field: {a.left}, the interface's property: {a.Left}")
+        }
+        Program.Print("call and set", a)
+
+        let b: ICooldown = new Cooldown()
+        Program.TickIfCooldown(b)
+        Program.TickObject(b)
+        b.TickIfCooldown()
+        Program.TickIf<Cooldown>(b)
+        Program.TickGeneric<ICooldown>(b)
+        Program.Print("parameters", b)
+        Program.TickGeneric(new Cooldown())
+
+        let c: ICooldown = new Cooldown()
+        match c {
+            case is Cooldown -> c.Tick()
+            case _ -> Console.WriteLine("something else")
+        }
+        Program.Print("match", c)
+
+        let d: ICooldown = new Cooldown()
+        if d is Cooldown {
+            let same: ICooldown = d
+            same.Tick()
+            d.TickTwice()
+            let list = new List<ICooldown>()
+            list.Add(d)
+            list[0].Tick()
+            Program.Print("still the same object", d)
+            let reset: IReset = d
+            reset.Reset()
+        }
+        Program.Print("reset", d)
+
+        let e: ICooldown = new Cooldown()
+        if e is Cooldown {
+            let describe: func() -> string = e.Describe
+            e.Tick()
+            Console.WriteLine($"function value: {describe()}")
+
+            // A Cooldown that is asked for is a copy.
+            var copy = e
+            copy.Tick()
+            copy.left -= 5
+            Program.Print("copy", copy)
+        }
+        Program.Print("not the copy", e)
+    }
+}

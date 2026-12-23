@@ -156,7 +156,9 @@ internal sealed partial class MethodBinder
                 return Bad(syntax);
         }
         var instance = method.IsStatic ? null : group.Receiver;
-        var call = new BoundCall(syntax, instance, method, result.Arguments);
+        var call = OnDeclaredType(instance, method) is var (variable, declared)
+            ? new BoundCall(syntax, variable, declared, ForParameters(result.Arguments, declared.Parameters), method.ReturnType)
+            : new BoundCall(syntax, instance, method, result.Arguments);
         return CheckVarSelfCall(call) ? call : Bad(syntax, call);
     }
 
@@ -386,7 +388,9 @@ internal sealed partial class MethodBinder
         {
             return Bad(syntax, receiver);
         }
-        return new BoundIndexerAccess(syntax, receiver, indexer, result.Arguments);
+        return OnDeclaredType(receiver, indexer) is var (variable, declared)
+            ? new BoundIndexerAccess(syntax, variable, declared, ForParameters(result.Arguments, declared.Parameters))
+            : new BoundIndexerAccess(syntax, receiver, indexer, result.Arguments);
     }
 
     // Overload resolution ----------------------------------------------------------------------------------------

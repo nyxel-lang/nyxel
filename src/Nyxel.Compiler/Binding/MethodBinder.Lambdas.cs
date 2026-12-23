@@ -386,7 +386,9 @@ internal sealed partial class MethodBinder
         {
             return NotSupported(syntax, "A 'var self' function as a value");
         }
-        return new BoundFunctionValue(syntax, method.IsStatic ? null : group.Receiver, method, functionType);
+        return OnDeclaredType(group.Receiver, method) is var (variable, declared)
+            ? new BoundFunctionValue(syntax, variable, declared, functionType)
+            : new BoundFunctionValue(syntax, method.IsStatic ? null : group.Receiver, method, functionType);
     }
 
     /// <summary>The function of a group a function type can refer to (see the overload in MethodBinder.Inference.cs).</summary>
