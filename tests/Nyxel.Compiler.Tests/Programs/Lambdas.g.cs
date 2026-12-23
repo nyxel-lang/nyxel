@@ -51,11 +51,11 @@ internal class Scoreboard
 #line (25, 9) - (25, 36) 9 "Lambdas.nyxel"
         global::System.Console.WriteLine(square.Invoke(7));
 #line (28, 9) - (28, 46) 9 "Lambdas.nyxel"
-        global::System.Func<int, int, int> add = (int a, int b) =>
+        global::System.Func<int, int, int> @add = (int a, int b) =>
 #line (28, 42) - (28, 46) 13 "Lambdas.nyxel"
             a + b;
 #line (29, 9) - (29, 36) 9 "Lambdas.nyxel"
-        global::System.Console.WriteLine(add.Invoke(2, 3));
+        global::System.Console.WriteLine(@add.Invoke(2, 3));
 #line (31, 9) - (31, 37) 9 "Lambdas.nyxel"
         global::System.Collections.Generic.List<int> numbers = new global::System.Collections.Generic.List<int>();
 #line (32, 9) - (32, 23) 9 "Lambdas.nyxel"

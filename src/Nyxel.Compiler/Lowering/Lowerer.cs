@@ -1390,7 +1390,14 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
 
     private static string Ranks(int rank) => $"[{new string(',', rank - 1)}]";
 
-    /// <summary>A Nyxel name that is a C# keyword (<c>base</c>, <c>params</c>) is written with <c>@</c>.</summary>
+    /// <summary>
+    /// A Nyxel name that is a C# keyword (<c>base</c>, <c>params</c>) is written with <c>@</c>, which isn't part of the
+    /// name. So is one that is a keyword only in some places (<c>field</c> in an accessor, <c>file</c> and
+    /// <c>required</c> before a declaration): the places are many and grow with C#.
+    /// </summary>
     private static string Escape(string name) =>
-        CSharpFacts.GetKeywordKind(name) != Microsoft.CodeAnalysis.CSharp.SyntaxKind.None ? "@" + name : name;
+        CSharpFacts.GetKeywordKind(name) != Microsoft.CodeAnalysis.CSharp.SyntaxKind.None
+        || CSharpFacts.GetContextualKeywordKind(name) != Microsoft.CodeAnalysis.CSharp.SyntaxKind.None
+            ? "@" + name
+            : name;
 }

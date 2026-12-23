@@ -33,7 +33,7 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
 - **名字**：
   - 类型一律写全名，`global::System.Collections.Generic.List<int>`，内置类型写 C# 关键字。这样 C# 的名字查找不用做任何决定，Nyxel 的查找规则（ADR-0033）和 C# 的差别不会影响结果。
   - 静态成员写在类型全名后面，实例成员写在接收者后面，`self` 是 `this`。
-  - Nyxel 的名字是 C# 关键字时（`base`、`params`）加 `@`。
+  - Nyxel 的名字是 C# 关键字时加 `@`，它不算名字的一部分，C# 代码和调试器看到的还是原名。只在某些位置才是关键字的（访问器里的 `field`，类型声明前面的 `file`、`required`，还有 `from`、`add`）也一律加，不管写在哪：位置很多，C# 每一版还会加新的。名单取自 Roslyn（`Lowerer.Escape`），`CSharpKeywordNameTests` 把每个词放到各种位置编译一遍。
   - 局部变量照原名写，只有 C# 的作用域规则不允许时改名（`PlanLocalNames`）：C# 里一个块和它里面的块不能有同名的局部变量，先后都不行（CS0136）；Nyxel 只看声明处看得见的名字（ADR-0036），`if c { let a = 1 }` 后面可以再 `let a = 2`，`case Burn(amount, _)` 后面可以再 `let amount`。后声明的那个改成 `a_2` 这类函数里没有的名字（也避开参数）；并列的块之间照旧同名。
 - **成员**：`let` 字段是 `readonly`；`static func` 是 `static`；`init` 是构造函数；class 自动生成的无参 `init` 不写，C# 的默认构造函数就是它。可见性照写：私有是 `private`，类型默认是 `internal`；`init` 不写修饰符是 `public`（ADR-0040）。
 - **struct**（ADR-0008）：C# 的 `struct`。`self` 函数是 `readonly` 方法，`var self` 函数是普通方法。自动生成的无参 `init` 写成隐藏的 `public S() { }`：C# 只在写出来的构造函数里执行 struct 的字段初始值，有初始值时也必须写一个（CS8983）。

@@ -74,7 +74,7 @@ namespace Game
 #line (145, 9) - (145, 37) 13 "ExtensionBlocks.nyxel"
             global::System.Console.WriteLine(global::Game.Vector2Extensions.Scaled(v));
 #line (146, 9) - (146, 45) 13 "ExtensionBlocks.nyxel"
-            global::System.Console.WriteLine(global::Game.Vector2Extensions.Scaled(v, by: 0.5f));
+            global::System.Console.WriteLine(global::Game.Vector2Extensions.Scaled(v, @by: 0.5f));
 #line (147, 9) - (147, 33) 13 "ExtensionBlocks.nyxel"
             global::System.Console.WriteLine(global::Game.Vector2Extensions.get_Area(v));
 #line (148, 9) - (148, 46) 13 "ExtensionBlocks.nyxel"
@@ -138,17 +138,17 @@ namespace Game
 #line (181, 9) - (181, 22) 13 "ExtensionBlocks.nyxel"
             global::Game.CounterExtensions.Bump(ref counter);
 #line (182, 9) - (182, 28) 13 "ExtensionBlocks.nyxel"
-            global::Game.CounterExtensions.Bump(ref counter, by: 5);
+            global::Game.CounterExtensions.Bump(ref counter, @by: 5);
 #line (183, 9) - (183, 65) 13 "ExtensionBlocks.nyxel"
             global::System.Console.WriteLine($"{(counter.Count)} {(global::Game.CounterExtensions.Doubled(counter))}");
 #line (184, 9) - (184, 37) 13 "ExtensionBlocks.nyxel"
             global::System.Numerics.Vector2 point = new global::System.Numerics.Vector2(1f, 1f);
 #line (185, 9) - (185, 26) 13 "ExtensionBlocks.nyxel"
-            global::Game.Vector2Extensions.Grow(ref point, by: 2f);
+            global::Game.Vector2Extensions.Grow(ref point, @by: 2f);
 #line (186, 9) - (186, 42) 13 "ExtensionBlocks.nyxel"
             global::System.Numerics.Vector2[] points = new global::System.Numerics.Vector2[2];
 #line (187, 9) - (187, 30) 13 "ExtensionBlocks.nyxel"
-            global::Game.Vector2Extensions.Grow(ref points[1], by: 7f);
+            global::Game.Vector2Extensions.Grow(ref points[1], @by: 7f);
 #line (188, 9) - (188, 61) 13 "ExtensionBlocks.nyxel"
             global::System.Console.WriteLine($"{(point)} {(points[0])} {(points[1])}");
 #line (190, 9) - (190, 44) 13 "ExtensionBlocks.nyxel"
@@ -177,10 +177,10 @@ namespace Game
                 return new global::System.Numerics.Vector2(self.Y, self.X);
 #line hidden
             }
-            public global::System.Numerics.Vector2 Scaled(float by = 2f)
+            public global::System.Numerics.Vector2 Scaled(float @by = 2f)
             {
 #line (12, 56) - (12, 94) 17 "ExtensionBlocks.nyxel"
-                return new global::System.Numerics.Vector2(self.X * by, self.Y * by);
+                return new global::System.Numerics.Vector2(self.X * @by, self.Y * @by);
 #line hidden
             }
             public float Area
@@ -207,13 +207,13 @@ namespace Game
         }
         extension(ref global::System.Numerics.Vector2 self)
         {
-            public void Grow(float by)
+            public void Grow(float @by)
 #line (23, 43) - (23, 43) 13 "ExtensionBlocks.nyxel"
             {
 #line (24, 9) - (24, 20) 17 "ExtensionBlocks.nyxel"
-                self.X += by;
+                self.X += @by;
 #line (25, 9) - (25, 20) 17 "ExtensionBlocks.nyxel"
-                self.Y += by;
+                self.Y += @by;
 #line (26, 5) - (26, 5) 13 "ExtensionBlocks.nyxel"
             }
 #line hidden
@@ -385,11 +385,11 @@ namespace Game
         }
         extension(ref global::Game.Counter self)
         {
-            internal void Bump(int by = 1)
+            internal void Bump(int @by = 1)
 #line (94, 45) - (94, 45) 13 "ExtensionBlocks.nyxel"
             {
 #line (95, 9) - (95, 24) 17 "ExtensionBlocks.nyxel"
-                self.Count += by;
+                self.Count += @by;
 #line (96, 5) - (96, 5) 13 "ExtensionBlocks.nyxel"
             }
 #line hidden

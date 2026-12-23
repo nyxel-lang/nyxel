@@ -23,7 +23,7 @@
      let ps = new array<Particle>(length = 100, element = func(i) = new Particle())
      let grid = new array2d<Cell>(w, h, func(x, y) = new Cell(x = x, y = y))
      ```
-   - Nyxel 的 struct 也算在内：它一定有 `init` 或字段初始值（ADR-0013），全零的元素绕过了它们。ADR-0013 不让对声明了 `init` 的 struct 写 `new Health()`，是同一个理由。
+   - Nyxel 的 struct 也算在内：它一定有 `init` 或字段初始值（ADR-0013），全零的元素绕过了它们。ADR-0013 不让 `new Health()` 绕过声明的 `init`，是同一个理由。
    - 让引擎往数组里填的写法（Unity 的 NonAlloc 系列），元素类型写成可空，取出来时处理 null：
      ```nyxel
      let hits = new array<Collider?>(32)

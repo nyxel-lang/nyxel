@@ -26,10 +26,10 @@ namespace Programs
         public readonly record struct Fleeing
 #line hidden
         {
-            public Fleeing(string from, float until) { this.From = from; this.Until = until; }
+            public Fleeing(string @from, float until) { this.From = @from; this.Until = until; }
             public string From { get; }
             public float Until { get; }
-            public void Deconstruct(out string from, out float until) { from = this.From; until = this.Until; }
+            public void Deconstruct(out string @from, out float until) { @from = this.From; until = this.Until; }
             public override string ToString() => $"Fleeing(From = {(this.From)}, Until = {(this.Until)})";
         }
         internal readonly byte __nyxel_Tag;
@@ -70,7 +70,7 @@ namespace Programs
 #line hidden
             {
 #line (19, 13) - (19, 65) 17 "DataEnums.nyxel"
-                return new global::Programs.AiState(new global::Programs.AiState.Fleeing(from: enemy, until: 2.5f));
+                return new global::Programs.AiState(new global::Programs.AiState.Fleeing(@from: enemy, until: 2.5f));
 #line hidden
             }
 #line (21, 9) - (21, 27) 13 "DataEnums.nyxel"

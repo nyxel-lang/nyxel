@@ -487,6 +487,7 @@ let d = Slime.Distance(a, b)        // 静态函数通过类型名调用
   | `Span<T>` 的元素、返回 `ref` 的函数（`world.Get<T>(e)`） | 原来的存储 | 能，`let` 的 `Span` 也能 |
   | `ReadOnlySpan<T>` 的元素、返回 `ref readonly` 的函数 | 原来的存储，只读 | 不能 |
   | 属性、普通索引器（`list[i]`、`dict[key]`）、普通函数的返回值 | 副本 | 不能，改了会丢 |
+  | 检查以后收窄成 struct 的变量：`Health?` 检查过 null，接口、`object` 检查过 `is Health` | 取出来的副本 | 不能，`var` 也不能；先存进另一个 `var`，改完写回 |
 
   ```nyxel
   let transforms = chunk.Get<Transform>()                  // Span<Transform>：直接指向引擎的内存
@@ -656,7 +657,7 @@ let nearest = enemies.MinBy(func(e: Enemy) -> float {
 - 函数类型 `func(A, B) -> R`，没有返回值写 `func(A, B)`。对应 .NET 的 `Func<>` / `Action<>`；写 `Func<>` / `Action<>` 给警告。
 - lambda 是去掉名字的函数：`func(参数) { 块 }` 或 `func(参数) = 表达式`。参数类型、返回类型能推断时可省略。
 - lambda 块里的 `return` 从 lambda 返回；`if` / `match` 块里的 `return` 从外层函数返回。
-- 捕获规则同 C#；方法里的 lambda 可以用 `self`。
+- 捕获规则同 C#；class 的方法里的 lambda 可以用 `self`。struct 的方法和 `var self` 扩展里的不能：lambda 可能在这个值没了以后才执行。先把要用的存进 `let`。
 - 成员函数仍用 `func Name(...)` 声明。
 - 在需要函数类型的地方，`对象.方法` / `类型名.函数` 不带括号就是这个函数本身（ADR-0017）：`slime.Died += self.OnSlimeDied`、`names.Select(Slime.Describe)`。别处不带括号写方法名是编译错误。
 - 调用 `func(...)` 类型的值只按位置传实参（ADR-0049）：它的参数没有名字，`subtract(5, 3)` 可以，`subtract(arg1 = 5, arg2 = 3)`、`subtract(a = 5, b = 3)` 是编译错误（lambda 的参数名不是函数类型的一部分）。C# 里声明的其他委托（`Predicate<T>`、引擎的 `DamageHandler`）的参数名是声明的人起的，照旧能带名字，同 C#。
@@ -674,7 +675,7 @@ class Pool<T: class and IPoolable> {
 }
 
 let boss = World.Spawn<Slime>()
-let biggest = Max(a = 3, b = 7)        // T 推断为 int
+let biggest = Stats.Max(a = 3, b = 7)  // Max 写在 class Stats 里；T 推断为 int
 ```
 
 - `<T>` 同 C#；类型实参推断同 C#。
@@ -1058,7 +1059,7 @@ let b = new Point.FromPolar(radius = 1, angle = 0.5)
 - 没有默认值的字段，每个 `init` 结束前都必须赋过值（确定初始化检查）。
 - `init` 默认公开（ADR-0040），和别的成员相反：构造函数十个里九个是公开的，自动生成的那个也公开。要藏起来写 `private init`（只给工厂函数用），只给子类用写 `protected init`（子类经 `init super(...)` 用它；`new` 一个完整的值只有类型自己能写，同 C#）。写 `public init` 是编译错误（ADR-0042）：和不写一样。`init` 里的 `self` 是正在构造的对象。
 - C# 那边：不带名字的 `init` 是构造函数，命名 `init` 是同名静态方法（`Point.FromPolar(1, 0.5)`）。
-- 没写 `init` 的类自动有一个公开的无参 `init`（ADR-0013），前提是每个字段都有初始值，否则编译错误。声明了任何 `init` 就不再自动生成；声明了 `init` 的 struct 不能写 `new Health()`。
+- 没写 `init` 的类自动有一个公开的无参 `init`（ADR-0013），前提是每个字段都有初始值，否则编译错误。声明了任何 `init` 就不再自动生成。struct 同样：声明的 `init` 都要实参时，写 `new Health()` 是编译错误（C# 允许，得到全零的值）；声明了不带参数的 `init()` 就能写，执行的是它。
 
 ### 基类与 super（ADR-0013）
 
@@ -1255,7 +1256,11 @@ let scale = match self.size {
 ```nyxel
 class Turret : Behaviour {
     var target: Enemy? = null           // 可能为 null
-    let owner: Player                   // 一定有值
+    let owner: Player                   // 一定有值：没有初始值，每个 init 都要赋
+
+    init(owner: Player) {
+        self.owner = owner
+    }
 
     func Fire(self) {
         let target = self.FindTarget() ?? return    // 没有就返回
@@ -1297,7 +1302,7 @@ class Turret : Behaviour {
 - 没写类型的 `var` 的类型就是初始值的类型（ADR-0042）：`var current = node`（`node` 已经收窄成 `Node`）是 `Node`，之后 `current = current.next`（`Node?`）是编译错误，诊断给出 `var current: Node? = node`。
 - 运算符里只有 `==` / `!=` 接受 `int?` 这样的值类型 `T?`，同 C#（ADR-0041）：两边都是 null 相等，一边是 null 不等，都有值时比值；`a != b` 永远是 `not (a == b)`。算术、大小比较、位运算要先检查：`(hp ?? 0) + 1`、`if hp != null and hp < 10`。
   - 注意 null 落在哪一边：`self.target?.IsDead != true` 在没有目标时也是 true（“不能确定已经死了”）；要“有目标而且活着”写 `self.target?.IsDead == false`。
-- `?.`、`??` 同 C#；`??` 右边还可以是一条离开语句（ADR-0025，见“分支与离开语句”）。
+- `?.`、`??` 同 C#；`??` 右边还可以是一条离开语句（ADR-0025，见“分支与离开语句”）。`?.` 只用来读和调用，不能写在赋值的左边：`self.target?.HP = 5` 是编译错误，先检查再赋值。
 - 和 `null` 比较只看引用是不是空的（ADR-0023）：`x == null` 是 C# 的 `x is null`，不调用类型重载的 `==`。所以 `== null`、`!= null`、`?.`、`??`、`case null`、收窄的意思都一样。两个值之间的 `a == b` 照常调用重载。“已销毁”这类状态用引擎提供的属性或方法查（`world.IsAlive(entity)`），不借用 null。
 - 对不会是 null 的引用类型写 `== null`、`??`、`?.`、`??=` 是警告（ADR-0041）：类型说它一定有值，检查是多余的；和 C# 交界的地方（C# 调用 Nyxel 的 `public` 函数时可能传 null）照样可以写。不可空的值类型（`int`）上写是错误。
 - `x ??= value`（ADR-0023）：`x` 是 null 时才赋值，同 C#，是语句。局部变量和参数之后当作非空；字段不收窄。
@@ -1308,6 +1313,7 @@ class Turret : Behaviour {
 - 没有 `x!` / `x!!`；断言非空写 `?? throw new 异常("原因")`。
 - 数组元素一开始是全零，所以 `new array<Enemy>(16)` 是编译错误，见“数组”。
 - 泛型里的 `T?` 要求约束看得出 T 是 class 还是 struct，见“泛型”（ADR-0031）。
+- 待定：`?.` 写在赋值左边（C# 14 的 `target?.HP = 5`，不是 null 才赋值）。
 
 ## 循环与区间（ADR-0010、ADR-0022）
 
@@ -1353,6 +1359,7 @@ while self.hp > 0 {
   - 同时拿下标用 .NET 的 `Index()`：`for (i, item) in list.Index()`。编译器把它翻译成计数器加普通遍历，不分配，结果和 `Index()` 相同。
   - 只要下标、或者要边遍历边改元素时，写 `for i in 0..<list.Count`。
 - `a..<b` 不含 `b`，`a...b` 含 `b`。没有单独的 `..`。
+- 区间的两端在循环开始时各算一次。`for i in 0..<list.Count` 的循环体里增删元素，循环的次数不变；C# 的 `for (...; i < list.Count; ...)` 每一轮都重新算。所以边遍历边删会越界，要倒着走（上例的 `.Reversed()`）。
 - 区间的优先级比算术低、比比较高（ADR-0019）：`0..<self.count - 1` 是 `0..<(count - 1)`。比较、`and` / `or`、`??` 写在两边要加括号。区间不能连写（`a..<b..<c` 是错误）。
 - 倒序和步长（ADR-0022）：`for` 里的区间后面可以接 `.Reversed()`、`.StepBy(n)`，翻译成普通的 `for`，不分配。
   - 边界和正着遍历一样，不用自己算 `Count - 1`。
@@ -1435,6 +1442,7 @@ if target == self.player { ... }         // class：是不是同一个对象
 ```
 
 - class 比是不是同一个对象；struct、enum（ADR-0024）、元组比内容。`==` 和 `!=` 不能自己定义。
+- .NET 的类型自己定义了 `==` 的，照它的定义，同 C#：`string` 比内容，`Uri` 比地址，都不是比同一个对象。
 - struct 的字段逐个用 .NET 的 `Equals` 比，同 C# 的 `record struct`：class 类型的字段比引用（两个内容一样的 `List` 不相等），float 字段两个 NaN 算相等。
 - 编译器给 struct 生成 `IEquatable<T>`、`Equals`、`GetHashCode`、`==`、`!=`，C# 那边也能用。struct 和 enum 不能自己写 `Equals`、`GetHashCode`；要别的比较方式就写普通方法。
 - class 可以照 C# 重写 `Equals` / `GetHashCode`（影响字典和 `Contains`），`==` 仍然比引用。
@@ -1575,6 +1583,7 @@ let level = await loading               // 之后再等结果
   - `Wait.Seconds(s)` 按游戏时间计，也就是宿主每帧传进来的时间，游戏暂停时不走。按真实时间计的版本和宿主接口一起定（M4）。
   - `Wait.NextFrame()`、`Wait.Frames(n)`、`Wait.Until(func() = 条件)`。没有 `Wait.While`，写 `Wait.Until(func() = not ...)`。
 - 待定：等一个事件触发（GDScript 的 `await signal`）；ADR-0034“后果”里留给 M3 / M4 的协程细节。
+- 待定（M3 讨论）：实现或重写返回 `Task` / `ValueTask` 的 .NET 成员，函数体里又要 `await`（`IAsyncDisposable.DisposeAsync() -> ValueTask`）。照现在的规则写不出来：`async func` 在 C# 那边返回 `Coroutine`，和接口的签名对不上；普通函数里返回 `Task` 的调用只能写在 `await` / `launch` 后面，不能直接 `return`。能写的只有不等任何东西的，如 `= ValueTask.CompletedTask`。
 
 ### 同时等多个（ADR-0034）
 
@@ -1746,6 +1755,9 @@ slime.Died -= self.OnSlimeDied              // 提前取消
   }
   ```
 - 处理函数不是 `async`（`+= async func(s) { }` 类型不匹配）。要跨帧就在里面 `launch`：`slime.Died += func(s) { launch self.RespawnLater(s) }`。
+- 待定：两种处理函数的订阅绑定在谁上，“执行谁的代码”没有说到（实现事件之前讨论）：
+  - 处理函数是一个函数类型的值，不是当场写的 `对象.方法` 或 lambda：`slime.Died += self.callback`，`callback` 是 `func(Slime)` 类型的字段。它写起来和 `对象.方法` 一样，执行的却可能是别的对象的代码；能不能 `-=` 也没定。
+  - 静态函数里写的 lambda：没有 `self` 可以绑定，又不能 `-=`，订阅会一直留到热重载。
 
 ## 状态机（ADR-0017）
 
