@@ -84,5 +84,6 @@
 | [0057](decisions/0057-all-zero-values.md) | 全零的值：struct 的全零合不合法由编译器看字段和 `init` 推断，合法的能直接建数组；`FirstOrDefault()` 这类 .NET 函数会给出不合法的全零值时是错误；`TryGetValue` 返回 `false` 时不能读 `out` 的值；`KeyValuePair` 这类按里面装的类型算 |
 | [0058](decisions/0058-keywords-as-names.md) | 关键字当名字：`event`、`property`、`extension` 只在声明开头、`array` 只在写类型时是关键字；别人起的名字是别的关键字时写 `@match`，自己起的名字不能是关键字；特性用方括号写在声明前面（细节留到 M3） |
 | [0059](decisions/0059-flags-enum-equality-and-hasflag.md) | flags enum 的值不是几选一：整个值用 `==` 比较，包含用 `HasFlag`，`is` 是错误；`HasFlag` 的参数是 0 或者别的 enum、Nyxel 的普通 enum 调 `HasFlag` 也是错误；.NET 的枚举看有没有标 `[Flags]` |
+| [0060](decisions/0060-static-let-names-literal-remainder.md) | `static let` 不管公开不公开都用 PascalCase，非公开的 `static var` 和实例字段照旧 camelCase；整数字面量的 `%` 能用在浮点位置（`let x: float = 7 % 2`），只有 `/` 报错 |
 
 新建决策：`./tools/new-adr.ps1 <slug>`。

@@ -2,7 +2,7 @@ namespace Samples.Common
 
 /// 定点数：用整数存小数，低 16 位是小数部分。整数运算在每台机器上结果都一样，帧同步（lockstep）游戏用它代替 float。
 public struct Fixed {
-    static let scale: int = 1 << 16
+    static let Scale: int = 1 << 16
 
     let raw: int
 
@@ -22,8 +22,8 @@ public struct Fixed {
     public operator <(a: Fixed, b: Fixed) -> bool = a.raw < b.raw
 
     // 转换写 as：3 as Fixed、speed as float。
-    public operator as(value: int) -> Fixed = new Fixed.FromRaw(value * Fixed.scale)
-    public operator as(value: Fixed) -> float = value.raw as float / Fixed.scale
+    public operator as(value: int) -> Fixed = new Fixed.FromRaw(value * Fixed.Scale)
+    public operator as(value: Fixed) -> float = value.raw as float / Fixed.Scale
 }
 
 /// 帧同步的移动：位置和速度都是定点数，每台机器算出来一样，只在显示时转成 float。

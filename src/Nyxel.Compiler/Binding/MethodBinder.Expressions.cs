@@ -114,8 +114,9 @@ internal sealed partial class MethodBinder
     /// expected numeric type, every literal has that type, so <c>let x: float = 1.5 * 2</c> is a float 3; without
     /// one, whole numbers are <c>int</c> (or the next type that holds them) and a decimal makes it <c>double</c>, as
     /// in C#. Dividing whole numbers stays whole-number division as in C#, so doing it inside a decimal calculation
-    /// (<c>let x: float = 1 / 2</c>) is an error rather than a silent 0 (ADR-0038). The value is folded here, which
-    /// also catches values out of range.
+    /// (<c>let x: float = 1 / 2</c>) is an error rather than a silent 0 (ADR-0038). Their remainder loses nothing, so
+    /// <c>let x: float = 7 % 2</c> is C#'s 1 (ADR-0060). The value is folded here, which also catches values out of
+    /// range.
     /// </summary>
     private BoundExpression BindLiteralOnly(ExpressionSyntax syntax, TypeSymbol? expected)
     {
@@ -155,21 +156,21 @@ internal sealed partial class MethodBinder
 
     private static bool IsLiteralTarget(SpecialType type) => Conversions.IsNumeric(type) && type != SpecialType.System_Char;
 
-    /// <summary>The first <c>/</c> or <c>%</c> in a literal-only expression whose both sides are whole numbers.</summary>
+    /// <summary>The first <c>/</c> in a literal-only expression whose both sides are whole numbers.</summary>
     private static BinaryExpressionSyntax? IntegerLiteralDivision(ExpressionSyntax syntax) =>
         syntax.DescendantNodesAndSelf().OfType<BinaryExpressionSyntax>().FirstOrDefault(binary =>
-            binary.Kind is SyntaxKind.DivideExpression or SyntaxKind.ModuloExpression
-            && FirstDecimalLiteral(binary.Left) is null && FirstDecimalLiteral(binary.Right) is null);
+            binary.Kind == SyntaxKind.DivideExpression && IsWholeNumbersOnly(binary));
+
+    private static bool IsWholeNumbersOnly(ExpressionSyntax syntax) => FirstDecimalLiteral(syntax) is null;
 
     /// <summary>The same division with one side written as a decimal: <c>1.0 / 2</c>.</summary>
     private static string DecimalDivisionSuggestion(BinaryExpressionSyntax division)
     {
-        var op = division.Kind == SyntaxKind.DivideExpression ? "/" : "%";
         var left = division.Left.ToString();
         var right = division.Right.ToString();
-        return division.Left is LiteralExpressionSyntax leftLiteral && IsPlainDigits(leftLiteral.Token.Text) ? $"{left}.0 {op} {right}"
-            : division.Right is LiteralExpressionSyntax rightLiteral && IsPlainDigits(rightLiteral.Token.Text) ? $"{left} {op} {right}.0"
-            : $"{left} * 1.0 {op} {right}";
+        return division.Left is LiteralExpressionSyntax leftLiteral && IsPlainDigits(leftLiteral.Token.Text) ? $"{left}.0 / {right}"
+            : division.Right is LiteralExpressionSyntax rightLiteral && IsPlainDigits(rightLiteral.Token.Text) ? $"{left} / {right}.0"
+            : $"{left} * 1.0 / {right}";
     }
 
     /// <summary>
@@ -334,6 +335,9 @@ internal sealed partial class MethodBinder
                 return FoldFloating(parenthesized.Expression, single);
             case UnaryExpressionSyntax unary:
                 return FoldFloating(unary.Operand, single) is { } operand ? (unary.Kind == SyntaxKind.UnaryMinusExpression ? -operand : operand) : null;
+            case BinaryExpressionSyntax { Kind: SyntaxKind.ModuloExpression } remainder when IsWholeNumbersOnly(remainder):
+                // Calculated as whole numbers and converted, as in C#: a float doesn't hold every one (16777217 % 2).
+                return FoldInteger(remainder) is { } integerRemainder ? (single ? (float)integerRemainder : (double)integerRemainder) : null;
             case BinaryExpressionSyntax binary:
                 if (FoldFloating(binary.Left, single) is not { } left || FoldFloating(binary.Right, single) is not { } right)
                 {
@@ -353,22 +357,41 @@ internal sealed partial class MethodBinder
         }
     }
 
-    private decimal FoldDecimal(ExpressionSyntax syntax) => syntax switch
+    /// <summary>In <c>decimal</c>, which has every whole number a literal can be; null after a reported division by zero.</summary>
+    private decimal? FoldDecimal(ExpressionSyntax syntax)
     {
-        LiteralExpressionSyntax { Token.Value: ulong integer } => integer,
-        LiteralExpressionSyntax literal => decimal.Parse(LiteralText(literal), NumberStyles.Float, CultureInfo.InvariantCulture),
-        ParenthesizedExpressionSyntax parenthesized => FoldDecimal(parenthesized.Expression),
-        UnaryExpressionSyntax unary => unary.Kind == SyntaxKind.UnaryMinusExpression ? -FoldDecimal(unary.Operand) : FoldDecimal(unary.Operand),
-        BinaryExpressionSyntax binary => binary.Kind switch
+        switch (syntax)
         {
-            SyntaxKind.AddExpression => FoldDecimal(binary.Left) + FoldDecimal(binary.Right),
-            SyntaxKind.SubtractExpression => FoldDecimal(binary.Left) - FoldDecimal(binary.Right),
-            SyntaxKind.MultiplyExpression => FoldDecimal(binary.Left) * FoldDecimal(binary.Right),
-            SyntaxKind.DivideExpression => FoldDecimal(binary.Left) / FoldDecimal(binary.Right),
-            _ => FoldDecimal(binary.Left) % FoldDecimal(binary.Right),
-        },
-        _ => 0,
-    };
+            case LiteralExpressionSyntax { Token.Value: ulong integer }:
+                return integer;
+            case LiteralExpressionSyntax literal:
+                return decimal.Parse(LiteralText(literal), NumberStyles.Float, CultureInfo.InvariantCulture);
+            case ParenthesizedExpressionSyntax parenthesized:
+                return FoldDecimal(parenthesized.Expression);
+            case UnaryExpressionSyntax unary:
+                return FoldDecimal(unary.Operand) is { } operand ? (unary.Kind == SyntaxKind.UnaryMinusExpression ? -operand : operand) : null;
+            case BinaryExpressionSyntax binary:
+                if (FoldDecimal(binary.Left) is not { } left || FoldDecimal(binary.Right) is not { } right)
+                {
+                    return null;
+                }
+                if (binary.Kind is SyntaxKind.DivideExpression or SyntaxKind.ModuloExpression && right == 0)
+                {
+                    Report(DiagnosticDescriptors.ConstantDivisionByZero, binary);
+                    return null;
+                }
+                return binary.Kind switch
+                {
+                    SyntaxKind.AddExpression => left + right,
+                    SyntaxKind.SubtractExpression => left - right,
+                    SyntaxKind.MultiplyExpression => left * right,
+                    SyntaxKind.DivideExpression => left / right,
+                    _ => left % right,
+                };
+            default:
+                return null;
+        }
+    }
 
     private static string LiteralText(LiteralExpressionSyntax literal) => literal.Token.Text.Replace("_", "", StringComparison.Ordinal);
 

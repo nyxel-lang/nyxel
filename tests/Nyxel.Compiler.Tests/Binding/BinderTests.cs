@@ -60,6 +60,13 @@ public class BinderTests
     [InlineData("let x: int = 7 / 2", 3)]
     [InlineData("let x = 7 % 3", 1)]
     [InlineData("let x = -7 / 2", -3)]
+    // The remainder of whole numbers loses nothing: calculated as whole numbers, then converted, as in C# (ADR-0060).
+    [InlineData("let x: float = 7 % 2", 1f)]
+    [InlineData("let x: double = -7 % 4", -3.0)]
+    [InlineData("let x: float = 16777217 % 2", 1f)]
+    [InlineData("let x = 7 % 4 * 0.5", 1.5)]
+    [InlineData("let x: float = (5 + 4) % 5 * 2 + 0.5", 8.5f)]
+    [InlineData("let x: float = 7.5 % 2", 1.5f)]
     [InlineData("let x: long = 2147483647 + 1", 2147483648L)]
     public void LiteralArithmeticIsFoldedInTheExpectedType(string statement, object value) =>
         Assert.Equal(value, ValueOf(BindClean(statement), "x").ConstantValue);

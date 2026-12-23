@@ -67,7 +67,7 @@ internal class Box<T>
 internal class Pool<T> where T : class
 {
 #line (42, 5) - (42, 38) 5 "GenericTypes.nyxel"
-    public static int created = 0;
+    public static int Created = 0;
 #line (43, 5) - (43, 39) 5 "GenericTypes.nyxel"
     private readonly global::System.Collections.Generic.Stack<T> free = new global::System.Collections.Generic.Stack<T>();
 #line hidden
@@ -75,7 +75,7 @@ internal class Pool<T> where T : class
 #line (45, 34) - (45, 34) 5 "GenericTypes.nyxel"
     {
 #line (46, 9) - (46, 28) 9 "GenericTypes.nyxel"
-        global::Pool<T>.created += 1;
+        global::Pool<T>.Created += 1;
 #line (47, 9) - (47, 31) 9 "GenericTypes.nyxel"
         if (this.free.Count == 0)
 #line hidden
@@ -541,7 +541,7 @@ internal class Program
 #line (265, 9) - (265, 20) 9 "GenericTypes.nyxel"
         other.Take();
 #line (266, 9) - (266, 77) 9 "GenericTypes.nyxel"
-        global::System.Console.WriteLine($"{(global::Pool<global::Box<int>>.created)} {(global::Pool<string>.created)}");
+        global::System.Console.WriteLine($"{(global::Pool<global::Box<int>>.Created)} {(global::Pool<string>.Created)}");
 #line (268, 9) - (268, 44) 9 "GenericTypes.nyxel"
         global::System.Console.WriteLine(global::Program.Max<int>(3, 7));
 #line (269, 9) - (269, 54) 9 "GenericTypes.nyxel"

@@ -39,11 +39,11 @@ class Box<T> {
 
 /// Objects to reuse; each Pool<T> has its own count (ADR-0053).
 class Pool<T: class> {
-    public static var created: int = 0
+    public static var Created: int = 0
     let free: Stack<T> = new Stack<T>()
 
     public func Take(self) -> T? {
-        Pool<T>.created += 1
+        Pool<T>.Created += 1
         if self.free.Count == 0 {
             return null
         }
@@ -263,7 +263,7 @@ class Program {
         Console.WriteLine(pool.Take() == null)
         let other = new Pool<string>()
         other.Take()
-        Console.WriteLine($"{Pool<Box<int>>.created} {Pool<string>.created}")
+        Console.WriteLine($"{Pool<Box<int>>.Created} {Pool<string>.Created}")
 
         Console.WriteLine(Program.Max(3, 7))
         Console.WriteLine(Program.Max("slime", "bat"))

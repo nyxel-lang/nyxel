@@ -15,7 +15,7 @@ CompilationUnit 1:1-46:1
     FieldDeclaration 5:5-5:36
       StaticKeyword "static"
       LetKeyword "let"
-      IdentifierToken "scale"
+      IdentifierToken "Scale"
       TypeAnnotation 5:21-5:26
         ColonToken ":"
         PredefinedType 5:23-5:26
@@ -456,7 +456,7 @@ CompilationUnit 1:1-46:1
                     IdentifierToken "Fixed"
                   DotToken "."
                   IdentifierName 25:79-25:84
-                    IdentifierToken "scale"
+                    IdentifierToken "Scale"
             CloseParenToken ")"
     ConversionOperatorDeclaration 26:5-26:81
       PublicKeyword "public"
@@ -493,7 +493,7 @@ CompilationUnit 1:1-46:1
               IdentifierToken "Fixed"
             DotToken "."
             IdentifierName 26:76-26:81
-              IdentifierToken "scale"
+              IdentifierToken "Scale"
     CloseBraceToken "}"
   ClassDeclaration 30:1-45:2
     PublicKeyword "public"

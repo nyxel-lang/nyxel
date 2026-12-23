@@ -218,11 +218,12 @@ let b: int = self.Wave * 1.5        // 错误：期望整数，1.5 不是整数
 let c: float = 1.5 * 2              // 3.0：两边都是字面量，看期望的类型
 let d: float = 1 / 2                // 错误：整数相除是整数除法，写 1.0 / 2
 let e: int = 7 / 2                  // 3，同 C#
+let f: float = 7 % 2                // 1：取余不丢东西，算完再转（ADR-0060）
 ```
 
 1. 运算的一边是有确定类型的值（变量、字段、属性、调用结果）时，字面量跟着它。`self.Wave / 2` 不管放在哪里都是整数除法；它的结果要当浮点用得写明（见“整数相除的结果”）。
 2. 整数值配小数字面量时按浮点算：期望的类型是浮点类型就用它，没有期望的类型时用 `double`。
-3. 两边都是字面量时看期望的类型。例外：整数字面量之间的 `/` 和 `%` 永远是整数运算，这样的运算出现在按浮点算的字面量表达式里是编译错误，诊断提示把一边写成小数（ADR-0038）。“按浮点算”指期望的类型是 `float`、`double`、`decimal`，或者没有期望的类型但式子里有小数字面量：`let x: float = 10 / 2`、`let y = 1 / 2 * 4.0` 都报错。期望整数类型、或者没有期望的类型且全是整数时照 C#：`let n = 1 / 2` 是 0。
+3. 两边都是字面量时看期望的类型。例外：整数字面量之间的 `/` 和 `%` 永远是整数运算。`/` 会丢小数，出现在按浮点算的字面量表达式里是编译错误，诊断提示把一边写成小数（ADR-0038）；`%` 不丢东西，算完再转，`let x: float = 7 % 2` 是 1（ADR-0060）。“按浮点算”指期望的类型是 `float`、`double`、`decimal`，或者没有期望的类型但式子里有小数字面量：`let x: float = 10 / 2`、`let y = 1 / 2 * 4.0` 都报错。期望整数类型、或者没有期望的类型且全是整数时照 C#：`let n = 1 / 2` 是 0。
 
 ### 调用里的字面量（ADR-0037、ADR-0051）
 
@@ -1929,14 +1930,16 @@ match self.state {
 - 没有 `internal`，也没有 C# 的 `protected internal`、`private protected`。
 - 修饰符的顺序固定（ADR-0019）：可见性（`public` / `protected`；访问器和 `init` 上还有 `private`，`init` 上不写 `public`）→ `static` → `abstract` / `sealed` / `virtual` → `override` → `async`。顺序不对、重复都是编译错误，诊断给出正确的写法：`public static var`、`public static func`、`protected override func`、`public override async func`、`sealed override`。
 
-## 命名（ADR-0006、ADR-0035）
+## 命名（ADR-0006、ADR-0035、ADR-0060）
 
 编译器检查，不符合给警告。
 
 | 什么 | 写法 | 例 |
 |---|---|---|
-| 类型、方法、属性、`public` / `protected` 字段、命名 init、enum case 和它的数据、元组元素 | PascalCase | `EnemySpawner`、`TakeDamage`、`SpawnInterval`、`FromPolar`、`Burn`、`Seconds`、`Min` |
-| 参数、局部变量、非公开字段 | camelCase，不加前缀 | `amount`、`spawnPoint`、`hp` |
+| 类型、方法、属性、`public` / `protected` 字段、`static let`（不管公开不公开）、命名 init、enum case 和它的数据、元组元素 | PascalCase | `EnemySpawner`、`TakeDamage`、`SpawnInterval`、`DefaultCount`、`FromPolar`、`Burn`、`Seconds`、`Min` |
+| 参数、局部变量、其余的非公开字段 | camelCase，不加前缀 | `amount`、`spawnPoint`、`hp` |
+
+`static let` 是固定的值，用的地方看名字就知道：`Spawner.DefaultCount` 不会变，`Spawner.created` 会变（非公开的 `static var`）。它是不是编译期常量不影响名字。
 
 缩略词同 .NET 的命名规范（ADR-0035）：两个字母的全大写，三个字母以上的只大写首字母；camelCase 开头的词整个小写。`Id`、`Ok` 是缩写，不是缩略词，写 `Id`、`Ok`。
 

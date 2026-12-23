@@ -247,7 +247,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2051` | 数组下标、创建时的长度个数和维数不一致 | `grid[1]` 写成 `grid[x, y]` |
 | `NYX2052` | 不能用 `[...]` 取元素的值 | `count[0]` |
 | `NYX2053` | 编译器内部错误：降级出的 C# 编译不过（ADR-0004 的兜底）。出现一次说明前端漏了一项检查 | 报告这个问题 |
-| `NYX2054` | 整数字面量相除放在按浮点算的字面量表达式里（ADR-0038）：整数除法会截断 | `let x: float = 1 / 2` 写成 `1.0 / 2` |
+| `NYX2054` | 整数字面量相除放在按浮点算的字面量表达式里（ADR-0038）：整数除法会截断。`%` 不算（ADR-0060） | `let x: float = 1 / 2` 写成 `1.0 / 2` |
 | `NYX2055` | `==` / `!=` 的一边直接写 enum case（ADR-0040、ADR-0045），.NET 的枚举和 enum 里的别名也算；flags enum 不算（ADR-0059） | `state == SlimeState.Idle`、`SlimeState.Idle == state` 写成 `state is SlimeState.Idle` |
 | `NYX2056` | Nyxel 声明的 enum 里两个 case 同一个值（ADR-0040），报在后一个上 | `case Old = 1` 和 `case New = 1`：后一个写成 `static let Old: E = E.New` |
 | `NYX2057` | 没检查就用了 `T?` 的值（ADR-0009、ADR-0041），或者可能是 null 的类型参数的值（约束里没有排除 null 的，ADR-0031）：成员（`int?` 的 `.Value`、`.HasValue` 也算）、下标、`for ... in`、`==` / `!=` 以外的运算符 | 局部变量 `if x != null { ... }`；字段、调用结果 `let x = self.target ?? return`；或者 `?.`、`??` |

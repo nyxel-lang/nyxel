@@ -4,7 +4,7 @@
   "/// 定点数：用整数存小数，低 16 位是小数部分。整数运算在每台机器上结果都一样，帧同步（lockstep）游戏用它代替 float。"=comment.line.documentation
 > public struct Fixed {
   "public"=storage.modifier  |  "struct"=storage.type
-> static let scale: int = 1 << 16
+> static let Scale: int = 1 << 16
   "static"=storage.modifier  |  "let"=storage.type  |  "int"=storage.type.primitive  |  "1"=constant.numeric.decimal  |  "16"=constant.numeric.decimal
 > let raw: int
   "let"=storage.type  |  "int"=storage.type.primitive
@@ -32,9 +32,9 @@
   "public"=storage.modifier  |  "operator"=storage.type  |  "->"=keyword.operator.arrow  |  "bool"=storage.type.primitive
 > // 转换写 as：3 as Fixed、speed as float。
   "// 转换写 as：3 as Fixed、speed as float。"=comment.line.double-slash
-> public operator as(value: int) -> Fixed = new Fixed.FromRaw(value * Fixed.scale)
+> public operator as(value: int) -> Fixed = new Fixed.FromRaw(value * Fixed.Scale)
   "public"=storage.modifier  |  "operator"=storage.type  |  "as"=keyword.operator.word  |  "int"=storage.type.primitive  |  "->"=keyword.operator.arrow  |  "new"=keyword.other.new
-> public operator as(value: Fixed) -> float = value.raw as float / Fixed.scale
+> public operator as(value: Fixed) -> float = value.raw as float / Fixed.Scale
   "public"=storage.modifier  |  "operator"=storage.type  |  "as"=keyword.operator.word  |  "->"=keyword.operator.arrow  |  "float"=storage.type.primitive  |  "as"=keyword.operator.word  |  "float"=storage.type.primitive
 > /// 帧同步的移动：位置和速度都是定点数，每台机器算出来一样，只在显示时转成 float。
   "/// 帧同步的移动：位置和速度都是定点数，每台机器算出来一样，只在显示时转成 float。"=comment.line.documentation

@@ -65,6 +65,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A function without `self` must be declared `static func` (ADR-0039).
 - An enum whose cases carry data must say `struct enum` (a value type) or `class enum` (on the heap, can be recursive); a plain `enum` with data is an error (ADR-0039).
 - An enum case is tested with `is`: `x == Damage.Heal` is an error (ADR-0040, ADR-0045). The value of a flags enum holds any number of cases, so it is the other way round: `mask.HasFlag(Layer.Ground)` asks whether it contains one, `mask == Layer.Ground` compares the whole value, and `mask is Layer.Ground` is an error. `HasFlag` with 0 or with a value of another enum is an error too, and a call allocates nothing (ADR-0059).
-- Integer literals divide as integers, so `let x: float = 1 / 2` is an error (write `1.0 / 2`), and the result of an integer division does not silently become a float (ADR-0038, ADR-0042).
+- Integer literals divide as integers, so `let x: float = 1 / 2` is an error (write `1.0 / 2`), and the result of an integer division does not silently become a float (ADR-0038, ADR-0042). A remainder loses nothing, so `let x: float = 7 % 2` is 1 (ADR-0060).
+- A `static let` is named in PascalCase whatever its visibility, like C#'s constants; the compiler doesn't check names yet (ADR-0060).
 - A `match` on a `bool` is complete with `true` and `false`, without `case _` (ADR-0048).
 - The coroutine handle is named `Coroutine`. An exception in an event handler is logged and the next handler still runs, instead of reaching the code that called `emit` (ADR-0034).

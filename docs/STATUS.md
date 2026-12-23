@@ -7,14 +7,15 @@
 
 - 里程碑：**M2 语义分析与代码生成**，日志在 [progress/M2.md](progress/M2.md)。验收已过，Binder 和降级逐步加宽，已做到命名 init 和调用别的 init（design/semantic-analysis.md“实现状态”）。M1 只剩 language-reference 的“待定”逐轮讨论，和 M2 交错进行。
 - 命名 init 做完了（2026-12-02）：`init FromPolar(...)`、`new Point.FromPolar(...)`、`init self(...)`、`init self.名字(...)`、`init super.名字(...)`，C# 那边是带标记参数的构造函数加同名静态方法（lowering.md“命名 init”）。没有新的讨论，规则都在 ADR-0008、ADR-0013、ADR-0027。顺带补上：`new` 一个 `protected init` 只有类型自己能写（同 C#），`init self` 成环报错。
-- 整体 review 了一遍语言方案（2026-12-22）：修了名字是 C# 上下文关键字时的内部错误，改正了 language-reference 的几处说法和例子；要讨论的几条在下面“待决定”。
+- 整体 review 了一遍语言方案（2026-12-22）：修了名字是 C# 上下文关键字时的内部错误，改正了 language-reference 的几处说法和例子；要讨论的几条到 2026-12-23 都定完了（ADR-0055 到 ADR-0060）。
 - 接口、`object` 的变量收窄成 struct 以后，声明的类型有的函数照旧作用在原来的对象上，改 struct 自己的字段报 NYX2080（2026-12-22，ADR-0055）。原来 `if c is Cooldown { c.Tick() }` 的改动会悄悄丢掉。
 - `init` 里字段全部赋值之前，读还没赋值的字段、调用本类自己的函数是错误，class 可以把 `self` 交出去，struct 不行（2026-12-22，ADR-0056，NYX2155 到 NYX2157）。
 - struct 的全零合不合法由编译器看字段和 `init` 推断，合法的能直接 `new array<S>(n)`；`FirstOrDefault()`、`GetValueOrDefault(7)` 这类 .NET 函数会给出不合法的全零值时是错误（2026-12-22，ADR-0057，NYX2158、NYX2159）。`TryGetValue` 返回 `false` 时不能读 `out` 的值，规则定了，随 `out` 参数实现。
 - .NET 和引擎的名字是 Nyxel 的关键字时也能用了（2026-12-22，ADR-0058）：`event`、`property`、`extension`、`array` 只在一处是关键字，别的写 `@match`；自己起的名字不能是关键字（NYX1243 到 NYX1245、NYX2160）。特性定了用方括号写在声明前面，细节留到 M3，现在写了报 NYX1246。
 - flags enum 的值不是几选一（2026-12-23，ADR-0059）：整个值用 `==` 比较，包含用 `HasFlag`，`mask is Layer.Ground` 是错误；`HasFlag` 的参数是 0 或者别的 enum、普通 enum 调 `HasFlag` 也是错误（NYX2161 到 NYX2164），两边是同一个 enum 时编成位运算，不装箱。`match` 不变，比的是整个值。
+- `static let` 不管公开不公开都用 PascalCase，非公开的 `static var` 和实例字段照旧 camelCase；整数字面量的 `%` 能用在浮点位置，只有 `/` 报错（2026-12-23，ADR-0060）。
 - 上次整理合并：2026-12-03，main 上 22e589f 到 1a54747（ADR-0052 继承和接口、ADR-0053 泛型、ADR-0054 扩展、命名 init）。
-- 最近一次全绿：2026-12-23，build.cmd `--test` 的各项分开并行跑的，11 + 2283 个测试，高亮快照 19 项，格式检查通过。
+- 最近一次全绿：2026-12-23，build.cmd `--test` 的各项分开并行跑的，11 + 2294 个测试，高亮快照 19 项，格式检查通过。
 
 ## 下一步
 
@@ -25,13 +26,6 @@
 5. 升级 Roslyn，改用 `LanguageVersion.CSharp15`（ADR-0047）：nuget.org 上已经有 5.13.0，正式支持 C# 15（2026-12-22 用一小段 closed 加 union 的代码试过，能编过；还没拿它跑测试）。
 
 ## 待决定
-
-整体 review（2026-12-22）找出的，还剩两条，建议下一轮一起讨论：
-
-- 私有的 `static let` 用 PascalCase 还是 camelCase：命名表按非公开字段是 camelCase，例子和 samples 里两种都有（`DefaultCount`、`Neighbors`、`scale`）。做命名警告之前要定。
-- `let x: float = 7 % 2` 报错，`n % 2` 却可以：取余不丢小数，字面量的 `%` 要不要放开（ADR-0038 决策 1）。
-
-之前留下的：
 
 - 成员和所在类型同名（`class Point` 里的 `func Point(self)`、`init Point()`）：C# 不允许（CS0542），现在漏成内部错误。Nyxel 是照 C# 报错，还是降级时改名让它能写？要和用户讨论。
 - 同一个命名空间里能不能同时声明 `Pool` 和 `Pool<T>`（C# 可以，`Action` 和 `Action<T>`）：现在报 NYX2032（language-reference“泛型类型里的名字”的待定）。碰到需要时再讨论。
