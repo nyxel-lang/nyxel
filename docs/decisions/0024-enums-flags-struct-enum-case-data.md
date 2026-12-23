@@ -1,6 +1,6 @@
 # ADR-0024: 枚举的值和 flags、`x is` 某个 case、`struct enum`、case 的数据同元组
 
-- 状态：已接受（2026-12-22 修订）
+- 状态：已接受（2026-12-23 修订）
 - 日期：2026-10-06
 
 ## 背景
@@ -52,10 +52,10 @@
    if mask.HasFlag(Layer.Air) { ... }
    ```
    - `flags` 只在紧挨着 `enum` 时是关键字，别处照样能当名字（`let flags = ...`）。
-   - Nyxel 的 enum 只有 flags enum 能用 `|`、`&`、`^`、`~`。对普通 enum 用是编译错误，因为结果不是任何一个 case。
+   - Nyxel 的 enum 只有 flags enum 能用 `|`、`&`、`^`、`~`。对普通 enum 用是编译错误，因为结果不是任何一个 case；`HasFlag` 同样只给 flags enum（ADR-0059）。
    - C# 定义的枚举照 C#，都能位运算。有的引擎忘了标 `[Flags]`。
    - `match` 一个 flags enum（包括 C# 带 `[Flags]` 的）必须写 `case _`（ADR-0026）：组合出来的值列不全。
-   - C# 那边是 `[Flags] enum`。检查包含用 .NET 的 `HasFlag`。
+   - C# 那边是 `[Flags] enum`。检查包含用 .NET 的 `HasFlag`，比较整个值用 `==`，不能用 `is`（ADR-0059）：`mask == Layer.Ground`、`(mask & Layer.Solid) != Layer.None`。
    - 带数据的 enum 不能是 flags。C# 的 `[Flags]` 写法是编译错误，诊断给出 `flags enum`。
 4. **没有值为 0 的 case 时，数组不能直接创建**。这是 ADR-0023 的规则用在自定义值上：
    ```nyxel
@@ -69,7 +69,7 @@
    if self.state is SlimeState.Idle { ... }
    if hit is not Damage.Heal { ... }
    ```
-   - 所有 enum 都能用：简单的、带数据的、`struct enum`、C# 的。
+   - 几选一的 enum 都能用：简单的、带数据的、`struct enum`、C# 的。flags enum 不能（决策 3、ADR-0059）。
    - 要写类型名。match 以外的地方本来都写类型名（`self.state = SlimeState.Idle`），C# 里同样的写法也合法。
    - 只判断，不取数据，也不收窄；要数据写 `match`。C# 的 `x is Damage.Burn(var a, var s)` 是编译错误，诊断给出 match 的写法。
    - 不带数据的 case 也只用 `is`：`element == Element.Fire` 是编译错误，诊断给出 `is`（ADR-0040）。两个 enum 值之间的 `==` 不受影响。
@@ -148,6 +148,7 @@
 - **不带数据的 enum 写 `struct enum` 一律是编译错误**（原来的决定）：不带数据的 enum 本来就是值类型，写 `struct` 没有意义。2026-10-16 改为实现接口时可以写：C# 的 enum 不能实现接口，用户提出换成 struct 来实现，见 ADR-0029。
 - **`==` 比引用**。坏处：两个内容一样的值不相等；`struct enum` 只能比内容，于是加不加 `struct` 会改变 `==` 的结果。
 - **不带数据的 case 用 `==` 判断也可以**（原来的决定）：读起来自然，但同一个问题两种写法，而且只对不带数据的 case 成立，读者要看声明才知道。2026-11-04 改成一律 `is`，见 ADR-0040。
+- **flags enum 比较整个值也写 `is`**（原来的决定，ADR-0040）：`mask is Layer.Ground` 读起来像“包含”。2026-12-23 改成 `==`，见 ADR-0059。
 - **两个 case 可以是同一个值**（原来没有规则，同 C#）：`match` 列不全，第二个别名分支走不到。2026-11-04 改成编译错误，见 ADR-0040。
 - **case 的数据在 C# 那边是 enum 本身的同名属性（`hit.Amount`）**（原来的写法）：不是那个 case 时读它只能在运行时报错；几个 case 有同名的数据项（`Damage` 的三个 `Amount`）时还要另定规则。2026-11-12 改成 case 类型上的属性，C# 先判断出 case 才拿得到数据，见 ADR-0046。
 - **case 数据：定义处 camelCase，match 按名字取**（ADR-0009 原来的规则，C# 那边转成 PascalCase）。
@@ -190,3 +191,4 @@
 - 2026-11-04：判断 case 一律 `is`，`x == 类型.Case` 是编译错误（决策 5、7）；两个 case 不能同一个值（决策 1），见 ADR-0040。
 - 2026-11-12：C# 那边 case 的数据是 case 类型上的属性（决策 8，原来是 enum 本身的同名属性），见 ADR-0046。
 - 2026-12-22：第一个 case 带数据的 `struct enum`，全零不算合法的值（决策 6，原来写“同 Nyxel 的 struct”，struct 的规则变了），见 ADR-0057。
+- 2026-12-23：flags enum 的 case 不能写在 `is` 后面，比较整个值用 `==`（决策 3、5），见 ADR-0059。

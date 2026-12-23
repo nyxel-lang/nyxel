@@ -225,7 +225,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 
 - **整数相除的结果不隐式变浮点**（NYX2066）：查在 `MethodBinder.Convert` 里，所有隐式转换都从这里过。目标是 `float` / `double` / `decimal`（或它们的 `T?`）、值是整数时，`IntegerDivisionIn` 沿着绑定树往里找：整数的 `+ - * %`、取负、整数之间的隐式转换都穿过去，碰到两边是整数的 `/` 就报；调用、`as`、移位、别的节点都停。括号在绑定树里没有节点，自然穿过。重载照旧先选（OverloadResolution 不知道这条规则），选完做转换时才报。只有字面量的式子绑定时就折叠成一个 `BoundLiteral`，走不到这里，由 NYX2054 管（ADR-0038）。
 - **`not` 后面的比较**（NYX2067）：`ResolveUnary` 发现 `not` 的操作数不是 `bool` 时，看语法树上的父节点：`not` 是比较、`==` / `!=` 或 `is` 的左边，就换成这条诊断，给出反过来的比较（`hp <= 0`、`x is not T`）和加括号的写法。操作数是 `bool` 时（`not a == b`）照常通过。
-- **位运算和比较混写**（NYX2068）：`ResolveBinary` 里 `& ^ |` 的两边既不都是 `bool` 也不都是整数时，看语法上哪一边是没加括号的比较（加了括号的是 `ParenthesizedExpressionSyntax`），另一边不是 `bool` 就报，消息里拼出它被读成的样子和该加的括号。
+- **位运算和比较混写**（NYX2068）：`ResolveBinary` 里 `& ^ |` 的两边既不都是 `bool` 也不都是整数时，看语法上哪一边是没加括号的比较（加了括号的是 `ParenthesizedExpressionSyntax`），另一边不是 `bool` 就报（一边是 enum 时在 `ResolveEnumBinary` 里查，ADR-0059），消息里拼出它被读成的样子和该加的括号。
 - **推断出类型的 `var` 赋了可能是 null 的值**（NYX2069）：`BindAssignment` 在做转换之前查：目标是没写类型的 `var` 局部变量（标识符的父节点是 `TypeAnnotation` 为空的声明）、类型不可空，值是 `null` 或去掉 `?` 以后能转成它的 `T?`。别的情况照旧是 NYX2058 / NYX2059。
 - **局部变量没有初始值**：Parser 报 NYX1239；Binder 不再报，把它当 `var` 声明出来（类型取写的类型，没写是错误类型），后面给它赋值的语句不连带报错。
 
@@ -258,6 +258,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
   - `static let`（ADR-0045）同 class 里的，别的字段 Parser 已经报了（NYX1206）。类型是这个 enum、值是常量的是**别名**（`IsCaseName`）：和 case 一样能写在 `is` 后面、写在 `==` 一边报 NYX2055；它不是 case（`Cases` 里没有它），不参与 NYX2056。值不是常量的写在 `is` 后面报 NYX2082。
 - **运算**（`MethodBinder.Constants.cs` 的 `ResolveEnumBinary`）：同一个 enum 的两个值 `==` / `!=`，`E?` 同 `int?` 提升（ADR-0041）；`<` `>` `<=` `>=` 按底层的值比，`E?` 不能比（ADR-0045）；`&`、`|`、`^`、`~` 只给 flags enum 和 .NET 的枚举，Nyxel 的普通 enum 报 NYX2084。enum 和整数或 enum 之间的算术、移位报 NYX2087（`ReportEnumArithmetic`，.NET 的枚举也算），消息给出 `as int` 的写法。`"e: " + e` 是字符串拼接，在 enum 的分支之前处理。
 - **`x is 类型.Case`**：`BindIs` 先看 `is` 后面的限定名，左边是 enum、右边是它的常量时（`CaseNamedBy`），绑定成 `BoundIsCase`，降级成 C# 的常量模式。它不收窄（ADR-0024）。`==` / `!=` 的一边在语法上是成员访问、绑定出来是 case 或别名时报 NYX2055（`ReportCaseComparedWithEquals`，ADR-0045 起两边都查）。
+- **flags enum**（ADR-0059，`FlagsEnums`）：`IsFlagsEnum` 认 Nyxel 的 `flags enum` 和 .NET 带 `[Flags]` 的枚举。它的 case 写在 `is` 后面报 NYX2161（`ReportIsOnFlagsEnum`，消息按值的类型拼：`E`、`E?`、只知道是 `object` 的），写在 `==` 的一边不报 NYX2055。`HasFlag` 照常选重载，选好以后 `CheckHasFlag` 看接收者和装箱之前的实参：常量 0 报 NYX2162，不是同一个 enum 报 NYX2163；有一边的静态类型只是 `Enum` 时不查。接收者是 Nyxel 的普通 enum（`IsPlainNyxelEnum`，和 NYX2084 用同一个判断）时先报 NYX2164，`e.HasFlag` 当函数值用时在 `BindFunctionValue` 里报。
 - **`as`**：enum 和整数类型（不含 `char`）之间是 `ExplicitEnum` 转换，两边都是 `T?` 时也行（ADR-0014）。
 - **数组**：Nyxel 的非 flags enum 没有值为 0 的 case 时，`new array<E>(n)` 报 NYX2085；有 case 的值本身出了错时不报，免得连带。
 - **常量折叠**（ADR-0038）：`BoundExpression.ConstantValue` 同 Roslyn，字面量、常量字段、enum case，以及它们的一元、二元运算和数值 / enum 转换都有值。`MakeUnary`、`MakeBinary`、`MakeConversion` 建节点时调 `ConstantFolder`：

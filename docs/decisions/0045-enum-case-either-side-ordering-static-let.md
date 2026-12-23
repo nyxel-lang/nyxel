@@ -1,6 +1,6 @@
 # ADR-0045: case 名写在 `==` 哪一边都报错、enum 能比大小不能做算术、enum 里能写 `static let`
 
-- 状态：已接受
+- 状态：已接受（2026-12-23 修订）
 - 日期：2026-11-12
 
 ## 背景
@@ -21,7 +21,7 @@
    if SlimeState.Idle == state { }    // 错误：同上
    if state == self.previous { }      // 两个值：照旧 ==
    ```
-   - 规则仍是一句话：`==` 的一边直接写 case 名，就是在判断 case，写 `is`。
+   - 规则仍是一句话：`==` 的一边直接写 case 名，就是在判断 case，写 `is`。flags enum 除外：它的值不是几选一，整个值用 `==` 比较（ADR-0059）。
    - 别名（决策 3）也算 case 名。
 2. **同一个 enum 的两个值能比大小（`<` `>` `<=` `>=`），不能做算术。**
    ```nyxel
@@ -48,7 +48,7 @@
    - `static let` 不是 enum 值的一部分，不违背“enum 的值就是它的 case”。实例字段、`static var`、自动属性仍然不能写（NYX1206）：enum 里只放不会变的东西。
    - 写在全部 case 后面，同别的成员（ADR-0029）。
    - **别名**：enum 里类型是这个 enum、值是常量的 `static let`，就是它所指的 case 的另一个名字。
-     - 能写在 `is` 后面（以后 `match` 的 `case` 也能）；写在 `==` 的一边同样报 NYX2055。
+     - 能写在 `is` 后面（以后 `match` 的 `case` 也能）；写在 `==` 的一边同样报 NYX2055。flags enum 的别名反过来，写在 `==` 的一边（ADR-0059）。
      - 它不是新的 case：不受“两个 case 不能同一个值”（NYX2056）的限制，`match` 列全 case 时不用列它；和它所指的 case 在 `match` 里都列出来时报重复，同 .NET 枚举的别名（ADR-0040 决策 3）。
      - 值不是常量的 `static let`（`static let Lucky: Tile = Tile.Pick()`）不是别名，只是一个 enum 类型的值，写在 `is` 后面报 NYX2082。
    - C# 那边：放在 `名字Extensions` 类里，值是常量时是 `const`（ADR-0038）；再加一个同名的 extension 静态属性，`using` 了这个命名空间的 C# 代码能写 `Tile.Gate`，要常量的地方（`switch` 的标签）写 `TileExtensions.Gate`。
@@ -74,3 +74,7 @@
   - Binder：NYX2055 查两边、别名算 case 名；`is` 后面能写别名；同一个 enum 的 `<` `>` `<=` `>=`；enum 的算术报 NYX2087，给出 `as int` 的写法。
   - 降级：enum 里的 `static let` 放进 `名字Extensions`，加同名的 extension 静态属性；Nyxel 代码读它时写 `名字Extensions.名字`。
 - 新错误码 NYX2087（design/diagnostics.md）。
+
+## 修订记录
+
+- 2026-12-23：flags enum 的 case 和别名写在 `==` 的一边，不写在 `is` 后面（决策 1、3），见 ADR-0059。

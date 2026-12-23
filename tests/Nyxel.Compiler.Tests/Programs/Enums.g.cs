@@ -168,7 +168,7 @@ namespace Programs
 #line (89, 9) - (89, 31) 13 "Enums.nyxel"
             global::System.Console.WriteLine(mask);
 #line (90, 9) - (90, 50) 13 "Enums.nyxel"
-            global::System.Console.WriteLine(mask.HasFlag(global::Programs.Layer.Air));
+            global::System.Console.WriteLine((mask & global::Programs.Layer.Air) == global::Programs.Layer.Air);
 #line (91, 9) - (91, 27) 13 "Enums.nyxel"
             mask |= global::Programs.Layer.Water;
 #line (92, 9) - (92, 29) 13 "Enums.nyxel"

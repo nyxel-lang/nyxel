@@ -770,13 +770,8 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 var initializer = LowerStatementValue(statement, declaration.Initializer);
                 Mapped(statement, $"{TypeName(declaration.Local.Type)} {LocalName(declaration.Local)} = {Expression(initializer)};");
                 break;
-            case BoundExpressionStatement { Expression: BoundConditionalAccess { Type.IsVoid: true } conditional } when !OnReceivers(conditional.Access):
-                // 'a?.Clear()' of an extension, which C#'s '?.' can't write: the call is a statement of its own.
-                var (test, access) = ConditionalAccessParts(conditional);
-                Mapped(statement, $"if ({test}) {access};");
-                break;
             case BoundExpressionStatement expression:
-                Mapped(statement, $"{Expression(expression.Expression)};");
+                Mapped(statement, ExpressionStatement(expression.Expression));
                 break;
             case BoundInitCall:
                 // Written as ': base(...)' or ': this(...)' after the constructor's parameters (LowerMethod).
@@ -952,6 +947,20 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
         LowerBlock(each.Body);
     }
 
+    /// <summary>
+    /// An expression computed for what it does, as a C# statement. <c>a?.Clear()</c> of an extension, which C#'s
+    /// <c>?.</c> can't write, becomes an <c>if</c> around the call.
+    /// </summary>
+    private string ExpressionStatement(BoundExpression expression)
+    {
+        if (expression is BoundConditionalAccess conditional && !OnReceivers(conditional.Access))
+        {
+            var (test, access) = ConditionalAccessParts(conditional, isStatement: true);
+            return $"if ({test}) {access};";
+        }
+        return $"{(expression is BoundCall call ? Call(call) : Expression(expression))};";
+    }
+
     private string Temporary(string name) => $"__nyxel_{name}{++_temporaries}";
 
     // Expressions ----------------------------------------------------------------------------------------------
@@ -993,7 +1002,7 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 // 'a?.Count()' of an extension or an enum's function, which takes 'a' as an argument: C#'s '?.' can't
                 // write that, so the value is tested and kept in a temporary (lowering.md). A struct result becomes a
                 // Nullable for the null of the other branch.
-                var (valueTest, accessed) = ConditionalAccessParts(conditional);
+                var (valueTest, accessed) = ConditionalAccessParts(conditional, isStatement: false);
                 var result = conditional.Type.IsValueType ? $"({TypeName(conditional.Type)}){accessed}" : accessed;
                 return ($"{valueTest} ? {result} : null", ConditionalPrecedence);
             case BoundNullCheck check:
@@ -1050,13 +1059,16 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
                 return ($"{Expression(indexer.Receiver, PrimaryPrecedence)}[{Arguments(indexer.Arguments)}]", PrimaryPrecedence);
             case BoundArrayAccess array:
                 return ($"{Expression(array.Array, PrimaryPrecedence)}[{string.Join(", ", array.Indices.Select(i => Expression(i)))}]", PrimaryPrecedence);
-            case BoundCall call when IsNyxelEnum(call.Method.ContainingType):
-                // An enum's function is an extension member: called through its class, with the value first. C# would
-                // look 'Element.Parse' up on System.Enum before the extensions, and the class isn't imported anyway.
-                var receiverAndArguments = string.Join(", ", new[] { call.Receiver is { } enumValue ? Expression(enumValue) : null, Arguments(call.Arguments) }.Where(s => !string.IsNullOrEmpty(s)));
-                return ($"{ExtensionsName(call.Method.ContainingType)}.{Escape(call.Method.Name)}({receiverAndArguments})", PrimaryPrecedence);
+            case BoundCall call when FlagsEnums.BitTest(call) is var (flags, flag):
+                // Without boxes (lowering.md). A flag that isn't a constant is computed once: (~mask & flag) == 0 says
+                // the same as (mask & flag) == flag.
+                var and = Precedence(BinaryOperatorKind.BitwiseAnd);
+                var bits = Expression(flag, and + 1);
+                return (flag.ConstantValue is not null
+                    ? $"({Expression(flags, and)} & {bits}) == {bits}"
+                    : $"(~{Expression(flags, UnaryPrecedence)} & {bits}) == 0", EqualityPrecedence);
             case BoundCall call:
-                return ($"{Receiver(call.Receiver, call.Method.ContainingType)}.{Escape(call.Method.Name)}{TypeArguments(call.Method)}({Arguments(call.Arguments)})", PrimaryPrecedence);
+                return (Call(call), PrimaryPrecedence);
             case BoundObjectCreation { Constructor.IsNamedInit: true } creation:
                 // The static method C# sees the named init as (ADR-0008): its constructor is protected.
                 return ($"{TypeName(creation.Type)}.{Escape(creation.Constructor.Name)}({Arguments(creation.Arguments)})", PrimaryPrecedence);
@@ -1119,6 +1131,18 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
         }
     }
 
+    private string Call(BoundCall call)
+    {
+        if (!IsNyxelEnum(call.Method.ContainingType))
+        {
+            return $"{Receiver(call.Receiver, call.Method.ContainingType)}.{Escape(call.Method.Name)}{TypeArguments(call.Method)}({Arguments(call.Arguments)})";
+        }
+        // An enum's function is an extension member: called through its class, with the value first. C# would
+        // look 'Element.Parse' up on System.Enum before the extensions, and the class isn't imported anyway.
+        var arguments = string.Join(", ", new[] { call.Receiver is { } value ? Expression(value) : null, Arguments(call.Arguments) }.Where(s => !string.IsNullOrEmpty(s)));
+        return $"{ExtensionsName(call.Method.ContainingType)}.{Escape(call.Method.Name)}({arguments})";
+    }
+
     /// <summary>
     /// A lambda, with its parameters' types written out so that C# reads it as the binder did: <c>(Enemy e) =&gt;</c>.
     /// Its body goes on lines of its own with their own directives (debug-mapping.md, rule 2), so a breakpoint can
@@ -1151,6 +1175,10 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
             var text = lambda.Body.Statements.Single() switch
             {
                 BoundReturn { Value: { } value } => Expression(value),
+                // Only an 'if' needs braces around it; a call is C#'s expression body too.
+                BoundExpressionStatement { Expression: BoundConditionalAccess conditional } when !OnReceivers(conditional.Access) =>
+                    $"{{ {ExpressionStatement(conditional)} }}",
+                BoundExpressionStatement { Expression: BoundCall call } => Call(call),
                 BoundExpressionStatement statement => Expression(statement.Expression),
                 var other => throw new InvalidOperationException($"{other.GetType().Name} as a lambda's expression body."),
             };
@@ -1212,12 +1240,13 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
 
     /// <summary>
     /// Whether the access of <c>a?.B.C()</c> reaches the placeholder for <c>a</c> through receivers only, so that C#'s
-    /// <c>a?.B.C()</c> writes it. An extension call or an enum's function takes the value as an argument instead.
+    /// <c>a?.B.C()</c> writes it. An extension call or an enum's function takes the value as an argument instead, and a
+    /// <c>HasFlag</c> written with bit operations as an operand.
     /// </summary>
     private static bool OnReceivers(BoundExpression access) => access switch
     {
         BoundConditionalReceiver => true,
-        BoundCall { Receiver: { } receiver } call when !IsNyxelEnum(call.Method.ContainingType) => OnReceivers(receiver),
+        BoundCall { Receiver: { } receiver } call when !IsNyxelEnum(call.Method.ContainingType) && FlagsEnums.BitTest(call) is null => OnReceivers(receiver),
         BoundPropertyAccess { Receiver: { } receiver, Property: not ExtensionPropertySymbol } property when !IsNyxelEnum(property.Property.ContainingType) => OnReceivers(receiver),
         BoundFieldAccess { Receiver: { } receiver } => OnReceivers(receiver),
         BoundIndexerAccess indexer => OnReceivers(indexer.Receiver),
@@ -1229,12 +1258,12 @@ internal sealed partial class Lowerer(BoundProgram program, Func<string, bool> r
     /// <c>a?.Count()</c> as the test <c>a is { } t</c> and the access with <c>t</c> for the placeholder. The value is
     /// computed once, as C#'s <c>?.</c> does; a narrowed local is tested as its declared type, as for <c>?.</c>.
     /// </summary>
-    private (string Test, string Access) ConditionalAccessParts(BoundConditionalAccess conditional)
+    private (string Test, string Access) ConditionalAccessParts(BoundConditionalAccess conditional, bool isStatement)
     {
         var temporary = Temporary("value");
         var test = $"{Expression(conditional.Receiver, RelationalPrecedence + 1)} is {{ }} {temporary}";
         _conditionalValues[conditional.Placeholder] = temporary;
-        var access = Expression(conditional.Access);
+        var access = isStatement && conditional.Access is BoundCall call ? Call(call) : Expression(conditional.Access, UnaryPrecedence);
         _conditionalValues.Remove(conditional.Placeholder);
         return (test, access);
     }

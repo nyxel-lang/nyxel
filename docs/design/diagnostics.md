@@ -248,7 +248,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2052` | 不能用 `[...]` 取元素的值 | `count[0]` |
 | `NYX2053` | 编译器内部错误：降级出的 C# 编译不过（ADR-0004 的兜底）。出现一次说明前端漏了一项检查 | 报告这个问题 |
 | `NYX2054` | 整数字面量相除放在按浮点算的字面量表达式里（ADR-0038）：整数除法会截断 | `let x: float = 1 / 2` 写成 `1.0 / 2` |
-| `NYX2055` | `==` / `!=` 的一边直接写 enum case（ADR-0040、ADR-0045），.NET 的枚举和 enum 里的别名也算 | `state == SlimeState.Idle`、`SlimeState.Idle == state` 写成 `state is SlimeState.Idle` |
+| `NYX2055` | `==` / `!=` 的一边直接写 enum case（ADR-0040、ADR-0045），.NET 的枚举和 enum 里的别名也算；flags enum 不算（ADR-0059） | `state == SlimeState.Idle`、`SlimeState.Idle == state` 写成 `state is SlimeState.Idle` |
 | `NYX2056` | Nyxel 声明的 enum 里两个 case 同一个值（ADR-0040），报在后一个上 | `case Old = 1` 和 `case New = 1`：后一个写成 `static let Old: E = E.New` |
 | `NYX2057` | 没检查就用了 `T?` 的值（ADR-0009、ADR-0041），或者可能是 null 的类型参数的值（约束里没有排除 null 的，ADR-0031）：成员（`int?` 的 `.Value`、`.HasValue` 也算）、下标、`for ... in`、`==` / `!=` 以外的运算符 | 局部变量 `if x != null { ... }`；字段、调用结果 `let x = self.target ?? return`；或者 `?.`、`??` |
 | `NYX2058` | `T?` 的值用在要 `T` 的地方（ADR-0009） | `let t: string = Console.ReadLine()` 写成 `... ?? return` 或 `... ?? ""` |
@@ -261,7 +261,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2065` | `throw` 的不是异常 | `throw "oops"` 写成 `throw new InvalidOperationException("oops")` |
 | `NYX2066` | 整数相除的结果没写 `as` 就当浮点或 `decimal` 用（ADR-0042）：小数部分已经丢了。相除之后再做整数的加减乘、取余、取负也算；中间隔着调用、`as`、移位的不算。只有字面量的是 `NYX2054` | `let ratio: float = kills / total` 写成 `kills as float / total`；确实要整除写 `(kills / total) as float` |
 | `NYX2067` | `not` 后面跟着比较或 `is`，而它只管到紧跟着的那个值（优先级同 C# 的 `!`，ADR-0010、ADR-0042），那个值又不是 `bool` | `not hp > 0` 写成 `hp <= 0` 或 `not (hp > 0)`；`not x is T` 写成 `x is not T` |
-| `NYX2068` | `&`、`^`、`\|` 和比较混写，比较先算（优先级同 C#，ADR-0010、ADR-0042），得到的 `bool` 和数字没法做位运算 | `mask & 4 != 0` 写成 `(mask & 4) != 0` |
+| `NYX2068` | `&`、`^`、`\|` 和比较混写，比较先算（优先级同 C#，ADR-0010、ADR-0042），得到的 `bool` 和数字、enum 没法做位运算 | `mask & 4 != 0` 写成 `(mask & 4) != 0`；`mask & Layer.Solid != Layer.None` |
 | `NYX2069` | 类型由初始值推断出来的 `var`，后来赋了 `null` 或 `T?` 的值（ADR-0041、ADR-0042） | `var current = node` 写成 `var current: Node? = node` |
 | `NYX2070` | 属性的访问器有的带函数体、有的不带（ADR-0011：都带是计算属性，都不带是自动属性） | `get = self.x` 和不带体的 `set` 写在一起 |
 | `NYX2071` | 属性没有 `get`（ADR-0044：只能写的操作写成函数） | `property Volume: float { set(v) { ... } }` 写成 `func SetVolume(self, v: float)` |
@@ -354,6 +354,10 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2158` | .NET 的函数、属性没有东西可给时给出全零的值，而那个类型的全零不合法（ADR-0057 决策 2）；交给 lambda 参数的也算。消息说明为什么不合法、怎么改 | `slots.GetValueOrDefault(7)`（`Slot` 有 `string` 字段）写成 `slots.GetValueOrDefault(7, empty)` |
 | `NYX2159` | `new` 一个 C# 的 struct 得到全零，而它里面存着全零不合法的类型（ADR-0057 决策 4） | `new KeyValuePair<int, Enemy>()` 写成 `new KeyValuePair<int, Enemy>(1, enemy)` |
 | `NYX2160` | 函数、属性或函数的参数名字带了 `@`，但它没有重写或实现什么（ADR-0058 决策 3）：名字是自己起的 | `func Count(self, @match: int)` 换个参数名 |
+| `NYX2161` | flags enum（包括 .NET 标了 `[Flags]` 的）的 case 写在 `is` 后面（ADR-0059）：它的值不是几选一。消息给出包含和整个值相等的写法 | `mask is Layer.Ground` 写成 `mask.HasFlag(Layer.Ground)` 或 `mask == Layer.Ground` |
+| `NYX2162` | `HasFlag` 的参数是常量 0（ADR-0059）：永远是 true | `mask.HasFlag(Layer.None)` 写成 `mask == Layer.None` |
+| `NYX2163` | `HasFlag` 的参数是另一个 enum 的值（ADR-0059）：.NET 运行时会抛异常 | `mask.HasFlag(Element.Ice)` |
+| `NYX2164` | Nyxel 的普通 enum 调 `HasFlag`，当函数值用也算（ADR-0059）：它的值是单个 case。.NET 的枚举都能调 | `element.HasFlag(Element.Ice)` 写成 `element is Element.Ice`，或者声明成 `flags enum` |
 
 ## 不在语法阶段报的
 

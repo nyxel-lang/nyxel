@@ -55,6 +55,7 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
     - `x is AiState.Chasing`：C# 15 把 union 上的模式都当成“是哪个 case 类型”（`x is AiState { ... }` 是 CS8121），所以值的类型就是这个 enum 时写成 `x.__nyxel_Tag == 1`；`AiState?` 和 `object` 调生成的 `internal static bool __nyxel_Is(AiState? value, int tag)`，`object` 先 `as AiState?`。
     - 生成的程序集用到的 `UnionAttribute`、`IUnion`、`IsClosedTypeAttribute`，引用里没有时在 `namespace System.Runtime.CompilerServices` 里声明成 `internal`（`DeclareMissingAttributes`，ADR-0047）。Roslyn 用 `LanguageVersion.Preview` 编译生成的 C#（Roslyn 5.9 把这两个功能当预览版）。
   - `x is Element.Fire` 是 C# 的常量模式 `x is global::Game.Element.Fire`，对 `Element?` 和 `object` 的值也是同样的意思；别名写成 `x is global::Game.TileExtensions.Gate`。
+  - `mask.HasFlag(flag)`（ADR-0059）：两边是同一个 enum 时写成位运算，不把两个值装箱（`FlagsEnums.BitTest`）。`flag` 是常量时是 `(mask & global::Game.Layer.Air) == global::Game.Layer.Air`；不是常量时是 `(~mask & flag) == 0`，意思相同，`flag` 只求值一次。有一边只知道是 `Enum` 时照原样调用。单独当语句时也照原样调用：C# 的语句不能是比较。
 - **常量**（ADR-0038）：值是常量的 `static let` 写成 `const`（不写 `static`、`readonly`），初始值照原来的表达式写，C# 折叠出的值和 Binder 的相同。
 - **默认参数值**：照表达式写在参数后面（`int count = global::Game.Spawner.DefaultCount`）。`null` 写成 `null`，放进 `int?` 的常量写成常量本身（`int? n = 3`）：C# 在这里只认常量、`null` 和 `new S()`，`(int?)3` 不算常量。
 - **调用**：实参按源码顺序写，源码里带名字的照样带名字（`point: x`），省略的可选参数交给 C# 填。C# 也按源码顺序求值，和 Nyxel 一致。
@@ -82,7 +83,7 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
   - 接口、`object` 的变量收窄成 struct 以后（ADR-0055），`((global::Cooldown)c)` 是拆箱出来的副本，只在需要 struct 的值时才这样写。声明的类型有的成员写成 `c.Tick()`，继承来的写成 `((global::IBase)c).M()`；转换成接口写 `c` 或 `((global::IReset)c)`，都是原来的对象。
 - **和 null 有关的写法**：`x == null` / `x != null` 是 `x is null` / `x is not null`（不调用重载的 `==`，ADR-0023）；`x is T` 照写；`??`、`??=`、`a ?? throw e` 照写。
 - **`?.`**：Binder 把 `a?.B.C()` 绑成“接收者 `a`”加“在一个占位的接收者上做 `.B.C()`”，降级时占位的接收者写成空，正好拼成 C# 的 `a?.B.C()`，短路的范围和 C# 一样。
-  - 占位的接收者只经过一串接收者就能走到时才这样写（`OnReceivers`）。扩展调用、扩展属性、enum 的函数把它当实参（`Enumerable.Count(a)`），C# 的 `?.` 写不出来，就先测一次、存进临时变量：`a is { } __nyxel_value1 ? (int?)global::System.Linq.Enumerable.Count<int>(__nyxel_value1) : null`，结果是值类型时转成 `T?`，另一边的 `null` 才有类型。`a` 只求值一次，短路的范围同上。没有返回值的写成一条语句 `if (a is { } __nyxel_value1) ...;`。
+  - 占位的接收者只经过一串接收者就能走到时才这样写（`OnReceivers`）。扩展调用、扩展属性、enum 的函数把它当实参（`Enumerable.Count(a)`），写成位运算的 `HasFlag` 把它当操作数，C# 的 `?.` 写不出来，就先测一次、存进临时变量：`a is { } __nyxel_value1 ? (int?)global::System.Linq.Enumerable.Count<int>(__nyxel_value1) : null`，结果是值类型时转成 `T?`，另一边的 `null` 才有类型。`a` 只求值一次，短路的范围同上。单独当语句的（没有返回值，或者返回值没用上）写成一条语句 `if (a is { } __nyxel_value1) ...;`，是 lambda 的表达式体时外面加大括号（`ExpressionStatement`）。
 - **`?? return` / `?? break` / `?? continue`**：C# 不能在表达式中间离开，所以先检查、再取值，两行都映射到这条语句：
   ```csharp
   if (!(this.FindTarget() is {} __nyxel_value1)) return;
@@ -170,3 +171,4 @@ ADR-0004 留下的选择：用列跟踪的文本写出器生成 C#，再 `CSharp
 - `__nyxel_` 临时变量会出现在调试器的变量面板里（debug-mapping.md“在调试器里”）。
 - 当值用的 `match` 写成一行 C# 的 switch 表达式，断点只能停在整条语句上，不能停在某个分支上。
 - 插值字符串的洞里的 lambda 没有自己的序列点，断点停在整条语句上。
+- 只产出调试版：`CSharpCompilationOptions` 没设优化级别，程序集带着“不要优化”的标记，.NET 的 JIT 照办。量性能时要记得这一点；Release 版排在 M3（roadmap）。

@@ -520,15 +520,6 @@ internal sealed partial class MethodBinder
         ? source.Cases
         : enumType.GetMembers().OfType<FieldSymbol>().Where(f => f.IsConst && ReferenceEquals(f.Type, enumType));
 
-    /// <summary>A flags enum: Nyxel's <c>flags enum</c>, or a .NET enum marked <c>[Flags]</c> (ADR-0024).</summary>
-    private static bool IsFlagsEnum(TypeSymbol type) => type switch
-    {
-        SourceNamedTypeSymbol source => source.IsFlags,
-        MetadataNamedTypeSymbol { TypeKind: TypeKind.Enum } metadata =>
-            metadata.RoslynSymbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.FlagsAttribute"),
-        _ => false,
-    };
-
     // Which values the arms cover ------------------------------------------------------------------------------------
 
     /// <summary>
@@ -754,7 +745,7 @@ internal sealed partial class MethodBinder
                 case SourceNamedTypeSymbol { IsDataEnum: true } dataEnum:
                     missing.AddRange(dataEnum.Cases.Where(c => !coverage.Values.ContainsKey(new ValueKey(dataEnum, c))).Select(c => $"'case {c.Name}'"));
                     break;
-                case NamedTypeSymbol { TypeKind: TypeKind.Enum } enumType when !IsFlagsEnum(enumType):
+                case NamedTypeSymbol { TypeKind: TypeKind.Enum } enumType when !FlagsEnums.IsFlagsEnum(enumType):
                     // Every value named once (an alias of .NET's is the same value); one named by no case throws (ADR-0024).
                     missing.AddRange(CasesOf(enumType)
                         .Where(c => c.ConstantValue is not null)
@@ -769,7 +760,7 @@ internal sealed partial class MethodBinder
         }
         if (!finite)
         {
-            var rest = IsFlagsEnum(type)
+            var rest = FlagsEnums.IsFlagsEnum(type)
                 ? "add 'case _' (a flags enum's values combine, so they can't all be listed)"
                 : "add 'case _' for the values not listed";
             return rest;

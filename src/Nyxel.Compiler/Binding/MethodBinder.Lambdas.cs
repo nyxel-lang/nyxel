@@ -382,6 +382,11 @@ internal sealed partial class MethodBinder
         {
             return NotSupported(syntax, "A function of an enum as a value");
         }
+        if (FlagsEnums.IsHasFlag(method) && group.Receiver is { } value && FlagsEnums.IsPlainNyxelEnum(value.Type))
+        {
+            Report(DiagnosticDescriptors.HasFlagOnPlainEnum, syntax, SymbolDisplay.FormatType(value.Type), "");
+            return Bad(syntax);
+        }
         if (method.ChangesSelf)
         {
             return NotSupported(syntax, "A 'var self' function as a value");

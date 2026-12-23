@@ -163,7 +163,7 @@ internal sealed partial class MethodBinder
         var call = OnDeclaredType(instance, method) is var (variable, declared)
             ? new BoundCall(syntax, variable, declared, ForParameters(result.Arguments, declared.Parameters), method.ReturnType)
             : new BoundCall(syntax, instance, method, result.Arguments);
-        return CheckVarSelfCall(call) ? call : Bad(syntax, call);
+        return CheckVarSelfCall(call) && CheckHasFlag(call, syntax) ? call : Bad(syntax, call);
     }
 
     private BoundExpression BindObjectCreation(ObjectCreationExpressionSyntax syntax)

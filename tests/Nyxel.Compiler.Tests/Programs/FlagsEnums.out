@@ -1,0 +1,12 @@
+0: nothing, contains Ground / Solid: False False, overlaps Solid: False
+1: something else, contains Ground / Solid: True False, overlaps Solid: True
+3: exactly Solid, contains Ground / Solid: True True, overlaps Solid: True
+5: something else, contains Ground / Solid: True False, overlaps Solid: True
+False True False True
+True 2
+False
+True False
+False True
+True False
+True
+False

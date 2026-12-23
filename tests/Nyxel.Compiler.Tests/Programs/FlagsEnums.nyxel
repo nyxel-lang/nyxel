@@ -1,0 +1,77 @@
+namespace Programs
+
+import System
+import System.Collections.Generic
+import System.IO
+import System.Linq
+
+/// A value holds any number of the cases (ADR-0024).
+flags enum Layer : byte {
+    case None = 0
+    case Ground = 1
+    case Water = 2
+    case Air = 4
+    case Solid = Layer.Ground | Layer.Water
+
+    public property IsWet: bool { get = self.HasFlag(Layer.Water) }
+}
+
+class Turret {
+    public var Targets: Layer = Layer.Ground | Layer.Air
+}
+
+/// The three questions about a flags enum (ADR-0059): exactly that value, does it contain, do they overlap.
+class Program {
+    static var asked: int = 0
+
+    static func Ask(mask: Layer) -> Layer {
+        Program.asked += 1
+        return mask
+    }
+
+    static func Describe(mask: Layer) -> string {
+        let whole = match mask {            // compares the whole value
+            case None -> "nothing"
+            case Solid -> "exactly Solid"
+            case _ -> "something else"
+        }
+        let contains = $"{mask.HasFlag(Layer.Ground)} {mask.HasFlag(Layer.Solid)}"
+        return $"{mask as int}: {whole}, contains Ground / Solid: {contains}, overlaps Solid: {(mask & Layer.Solid) != Layer.None}"
+    }
+
+    static func ShowTurret(turret: Turret?, names: List<string>?) {
+        Console.WriteLine(turret?.Targets.HasFlag(Layer.Air) ?? false)
+        turret?.Targets.HasFlag(Layer.Air)              // for no value: still a call
+        names?.First()                                  // an extension after '?.', for no value
+        let look: func() = func() = names?.First()
+        look()
+    }
+
+    static func Main() {
+        Console.WriteLine(Program.Describe(Layer.None))
+        Console.WriteLine(Program.Describe(Layer.Ground))
+        Console.WriteLine(Program.Describe(Layer.Solid))
+        Console.WriteLine(Program.Describe(Layer.Ground | Layer.Air))
+        let mask = Layer.Ground | Layer.Air
+        Console.WriteLine($"{mask == Layer.Ground} {Layer.Ground != mask} {mask.IsWet} {Layer.Solid.IsWet}")
+
+        // A flag that isn't a constant is computed once.
+        Console.WriteLine($"{Program.Ask(mask).HasFlag(Program.Ask(Layer.Air))} {Program.asked}")
+        Console.WriteLine((mask | Layer.Water).HasFlag(~Layer.Air))
+
+        // An enum known only as Enum: .NET's own function.
+        let any: Enum = Layer.Air
+        Console.WriteLine($"{mask.HasFlag(any)} {any.HasFlag(Layer.Ground)}")
+
+        // .NET's flags enums are the same.
+        let access = FileAccess.ReadWrite
+        Console.WriteLine($"{access == FileAccess.Read} {access.HasFlag(FileAccess.Read)}")
+
+        let maybe: Layer? = Layer.Water
+        Console.WriteLine($"{maybe == Layer.Water} {maybe?.HasFlag(Layer.Ground) ?? false}")
+        let names = new List<string>()
+        names.Add("a")
+        Program.ShowTurret(new Turret(), names)
+        Program.ShowTurret(null, null)
+    }
+}

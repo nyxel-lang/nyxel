@@ -897,7 +897,7 @@ let hit = new Damage.Burn(Amount = 12, Seconds = 3)     // 带数据的 case：n
   - 不能写默认值，同元组类型的元素（ADR-0046）。
   - 用 `match` 按位置取出，同元组的解构（见“match”）。数据创建以后不能改。
 - 不带数据的 case 本身就是值，不写 `new`：`new Element.Fire()`、`new AiState.Idle()` 是编译错误（ADR-0046），诊断给出不带 `new` 的写法。
-- 判断是不是某个 case 一律写 `is`：`hit is Damage.Burn`、`state is SlimeState.Idle`，得到 bool，不取数据（ADR-0024、ADR-0040，见“类型检查与收窄”）。`x == 类型.Case` 是编译错误，诊断给出 `is`。
+- 判断是不是某个 case 一律写 `is`：`hit is Damage.Burn`、`state is SlimeState.Idle`，得到 bool，不取数据（ADR-0024、ADR-0040，见“类型检查与收窄”）。`x == 类型.Case` 是编译错误，诊断给出 `is`。flags enum 反过来，见“enum 的值与 flags”。
 - 两个 enum 值之间用 `==`（ADR-0024）：带数据的（两种都是）比内容，同一个 case、数据逐个相等就相等，能当字典的键；不带数据的比值。
 - `ToString`（ADR-0046）：不带数据的 case 是名字（`Fire`、`Idle`）；带数据的同创建时的写法，`Burn(Amount = 12, Seconds = 3)`，值按字符串插值的规则转成文字。
 
@@ -951,7 +951,7 @@ let e = Element.Parse("ice")
 - 不带数据的 `enum` 不能实现接口：它是 C# 的 enum，C# 的 enum 不能实现接口。要实现就写成 `struct enum`（见“带数据的 enum 放在哪”）。
 - C# 那边：不带数据的 enum 的成员在同一命名空间里生成的 `名字Extensions` 类的 extension 块里，C# 照样写 `element.Weakness()`、`Element.Parse("ice")`；`static let` 是这个类的字段（值是常量时是 `const`），另有同名的 extension 静态属性，C# 写 `Tile.Gate`，要常量的地方写 `TileExtensions.Gate`。`class enum` 的成员在抽象基类上，`struct enum` 的在 struct 上。
 
-### enum 的值与 flags（ADR-0024、ADR-0040、ADR-0045）
+### enum 的值与 flags（ADR-0024、ADR-0040、ADR-0045、ADR-0059）
 
 ```nyxel
 enum CookedType : uint {                // 底层类型
@@ -969,7 +969,9 @@ flags enum Layer {                      // 一个值可以同时包含几个 cas
 }
 
 let mask = Layer.Ground | Layer.Air
-if mask.HasFlag(Layer.Air) { ... }
+if mask.HasFlag(Layer.Air) { ... }              // 包含 Air
+if mask == Layer.Ground { ... }                 // 正好是 Ground
+if (mask & Layer.Solid) != Layer.None { ... }   // 和 Solid 有重合
 ```
 
 - 只有不带数据的 `enum` 能写值、底层类型和 `flags`；`struct enum`、`class enum` 不能（ADR-0029）。
@@ -980,9 +982,13 @@ if mask.HasFlag(Layer.Air) { ... }
   - 存档、网络消息、和 C++ 引擎对齐的 enum 建议写明每个值：插入新 case 不会改掉旧的值。
 - 底层类型写在冒号后面，同 C#：`byte`、`sbyte`、`short`、`ushort`、`int`、`uint`、`long`、`ulong` 之一，不写是 `int`。
 - `flags enum`：
-  - 每个 case 都写值，通常每个占一个二进制位，用 `|` 组合。检查包含用 .NET 的 `HasFlag`。
-  - Nyxel 的 enum 只有 flags enum 能用 `|`、`&`、`^`、`~`；C# 定义的枚举照 C#，都能。
-  - `match` 一个 flags enum（包括 C# 带 `[Flags]` 的）必须有 `case _`：组合出来的值列不全。
+  - 每个 case 都写值，通常每个占一个二进制位，用 `|` 组合。
+  - 一个值能同时包含几个 case，不是几选一，所以判断它不用 `is`（ADR-0059）：`mask is Layer.Ground` 是编译错误，诊断给出 `HasFlag` 和 `==`。整个值用 `==` / `!=` 比较，一边可以直接写 case 名（普通 enum 不行）。
+  - `mask.HasFlag(Layer.Solid)` 要 Solid 的每一位都有。参数是 0（`Layer.None`）时永远是 true，参数是别的 enum 的值时 .NET 会抛异常，两种都是编译错误。
+  - 值可能是 null 时写 `maybe?.HasFlag(Layer.Air) ?? false`。
+  - Nyxel 的 enum 只有 flags enum 能用 `|`、`&`、`^`、`~` 和 `HasFlag`；C# 定义的枚举照 C#，都能。
+  - `match` 比的也是整个值：`case Ground` 是 `mask == Layer.Ground`。必须有 `case _`，因为组合出来的值列不全。
+  - C# 带 `[Flags]` 的枚举一样。没标的当普通 enum，即使它其实是用来组合的（Unity 的 `CollisionFlags`）：判断 case 写 `is`，它是整个值相等。
   - C# 那边是 `[Flags] enum`。`flags` 只在 `enum` 前面是关键字，别处照样能当名字。
 - 没有值为 0 的 case 时，数组不能直接创建，要用 `element`（见“数组”）。flags enum 的 0 是“一个都没有”，总能直接创建。
 
@@ -1600,7 +1606,7 @@ func OnHit(self, other: Collider) {
   ```
   - 看的是变量声明的类型有没有这个成员（函数、属性、索引器），包括它继承的接口里的。变量声明成 `object` 时没有 `Tick`，直接调用是错误，写 `(o as ICooldown).Tick(dt)`。
   - 类型参数的变量同样：`T: ICooldown` 的变量检查成 `Cooldown` 以后，`Tick` 照旧在这个变量上调用。
-- `x is 类型.Case` 判断是不是某个 enum case（ADR-0024）：`if self.state is SlimeState.Idle`、`hit is not Damage.Heal`。只判断，不取数据，也不收窄；要数据写 `match`。`==` / `!=` 的一边直接写 case 名（`state == SlimeState.Idle`、`Key.Escape != key`）是编译错误，诊断给出 `is`（ADR-0040、ADR-0045），enum 里的别名也算 case 名；两个 enum 值之间照常 `==`。
+- `x is 类型.Case` 判断是不是某个 enum case（ADR-0024）：`if self.state is SlimeState.Idle`、`hit is not Damage.Heal`。只判断，不取数据，也不收窄；要数据写 `match`。`==` / `!=` 的一边直接写 case 名（`state == SlimeState.Idle`、`Key.Escape != key`）是编译错误，诊断给出 `is`（ADR-0040、ADR-0045），enum 里的别名也算 case 名；两个 enum 值之间照常 `==`。flags enum 反过来：`mask is Layer.Ground` 是编译错误，写 `HasFlag` 或 `==`（ADR-0059）。
 - 待定：不准同名（ADR-0036）加上只收窄局部变量，会不会逼人改名：写 samples 时观察（ADR-0040 决策 4）。
 
 ## 类型转换（ADR-0014）

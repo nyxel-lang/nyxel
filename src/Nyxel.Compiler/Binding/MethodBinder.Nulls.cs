@@ -230,6 +230,10 @@ internal sealed partial class MethodBinder
                 Report(DiagnosticDescriptors.IsNeverTrue, syntax, SymbolDisplay.FormatType(operand.Type), SymbolDisplay.Format(enumCase));
                 return Bad(syntax, operand);
             }
+            if (ReportIsOnFlagsEnum(syntax, operand, enumCase, isNegated))
+            {
+                return Bad(syntax, operand);
+            }
             return new BoundIsCase(syntax, operand, enumCase, isNegated, _context.Bool);
         }
         var type = hadErrors ? ErrorTypeSymbol.Instance : _scope.BindType(syntax.Type);

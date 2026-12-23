@@ -110,7 +110,8 @@ internal sealed partial class MethodBinder
 
     /// <summary>
     /// <c>state == SlimeState.Idle</c>: whether a value is a case is asked with <c>is</c> (ADR-0040), on either side of
-    /// <c>==</c> (ADR-0045). <c>==</c> between two enum values is fine.
+    /// <c>==</c> (ADR-0045). <c>==</c> between two enum values is fine, and so it is for a flags enum, whose value
+    /// isn't one of the cases but any number of them (ADR-0059).
     /// </summary>
     private bool ReportCaseComparedWithEquals(BinaryExpressionSyntax syntax, BoundExpression left, BoundExpression right)
     {
@@ -121,14 +122,92 @@ internal sealed partial class MethodBinder
         var (value, caseName, caseValue) = syntax.Right is MemberAccessExpressionSyntax && IsEnumCase(right) ? (syntax.Left, syntax.Right, right)
             : syntax.Left is MemberAccessExpressionSyntax && IsEnumCase(left) ? (syntax.Right, syntax.Left, left)
             : default;
-        if (caseName is null)
+        if (caseName is null || FlagsEnums.IsFlagsEnum(caseValue!.Type))
         {
             return false;
         }
         var check = $"{value} {(syntax.Kind == SyntaxKind.EqualsExpression ? "is" : "is not")} {caseName}";
-        Report(DiagnosticDescriptors.CaseComparedWithEquals, syntax.OperatorToken, caseName.ToString(), SymbolDisplay.FormatType(caseValue!.Type), check);
+        Report(DiagnosticDescriptors.CaseComparedWithEquals, syntax.OperatorToken, caseName.ToString(), SymbolDisplay.FormatType(caseValue.Type), check);
         return true;
     }
+
+    /// <summary>
+    /// <c>mask is Layer.Ground</c> reads as "contains Ground" but would compare the whole value, so a flags enum isn't
+    /// checked with <c>is</c> (ADR-0059). The message writes both: <c>HasFlag</c> and <c>==</c>.
+    /// </summary>
+    private bool ReportIsOnFlagsEnum(IsExpressionSyntax syntax, BoundExpression operand, FieldSymbol enumCase, bool isNegated)
+    {
+        var enumType = enumCase.ContainingType;
+        if (!FlagsEnums.IsFlagsEnum(enumType))
+        {
+            return false;
+        }
+        var (value, name) = (AsOperand(syntax.Expression), syntax.Type.ToString());
+        var typeName = SymbolDisplay.FormatType(enumType);
+        var equality = $"'{value} {(isNegated ? "!=" : "==")} {name}'";
+        string suggestion;
+        if (!ReferenceEquals(operand.Type.NonNullable, enumType))
+        {
+            suggestion = $"'{value} is {typeName}' first, then compare it with '==' or call 'HasFlag' on it";
+        }
+        else if (IsZero(enumCase.ConstantValue))
+        {
+            suggestion = equality;
+        }
+        else
+        {
+            var contains = operand.Type.IsNullable ? $"{value}?.HasFlag({name}) ?? false" : $"{value}.HasFlag({name})";
+            contains = !isNegated ? contains : operand.Type.IsNullable ? $"not ({contains})" : $"not {contains}";
+            suggestion = $"'{contains}' to check whether it contains '{enumCase.Name}', or {equality} to compare the whole value";
+        }
+        Report(DiagnosticDescriptors.IsOnFlagsEnum, syntax, typeName, suggestion);
+        return true;
+    }
+
+    /// <summary>
+    /// <c>mask.HasFlag(flag)</c> (ADR-0059): a constant 0 is contained in every value, and a value of another enum
+    /// makes .NET throw when it runs, so both are errors. A Nyxel enum whose values don't combine has none to look for.
+    /// </summary>
+    private bool CheckHasFlag(BoundCall call, InvocationExpressionSyntax syntax)
+    {
+        if (!FlagsEnums.IsHasFlag(call.Method) || syntax.Expression is not MemberAccessExpressionSyntax { Expression: var valueSyntax })
+        {
+            return true;
+        }
+        var operands = FlagsEnums.HasFlagOperands(call);
+        if (call.Receiver is { } receiver && FlagsEnums.IsPlainNyxelEnum(receiver.Type))
+        {
+            var check = operands is var (_, asked) && ReferenceEquals(asked.Type, receiver.Type)
+                ? $"; write '{valueSyntax} {(IsEnumCase(asked) ? "is" : "==")} {AsOperand(asked.Syntax)}'"
+                : "";
+            Report(DiagnosticDescriptors.HasFlagOnPlainEnum, syntax, SymbolDisplay.FormatType(receiver.Type), check);
+            return false;
+        }
+        if (operands is not var (value, flag))
+        {
+            return true;
+        }
+        if (!ReferenceEquals(value.Type, flag.Type))
+        {
+            Report(DiagnosticDescriptors.HasFlagOfOtherEnum, flag.Syntax, flag.Syntax.ToString(), SymbolDisplay.FormatType(flag.Type), SymbolDisplay.FormatType(value.Type));
+            return false;
+        }
+        if (!IsZero(flag.ConstantValue))
+        {
+            return true;
+        }
+        // The cases of a .NET enum that isn't marked [Flags] are checked with 'is' (ADR-0040).
+        var comparison = IsEnumCase(flag) && !FlagsEnums.IsFlagsEnum(flag.Type) ? "is" : "==";
+        Report(DiagnosticDescriptors.HasFlagOfZero, syntax, syntax.ToString(), flag.Syntax.ToString(),
+            $"{valueSyntax} {comparison} {AsOperand(flag.Syntax)}");
+        return false;
+    }
+
+    /// <summary>How an expression is written before a dot or beside an operator, in parentheses if it needs them.</summary>
+    private static string AsOperand(SyntaxNode syntax) => syntax is LiteralExpressionSyntax or InstanceExpressionSyntax or ParenthesizedExpressionSyntax
+        or MemberAccessExpressionSyntax or InvocationExpressionSyntax or ElementAccessExpressionSyntax or IdentifierNameSyntax
+        ? syntax.ToString()
+        : $"({syntax})";
 
     /// <summary>
     /// <c>==</c> and <c>!=</c> between two values of one <c>struct enum</c> compare their contents (ADR-0024): the same
@@ -165,7 +244,9 @@ internal sealed partial class MethodBinder
         var enumType = left.Type.NonNullable;
         if (!ReferenceEquals(enumType, right.Type.NonNullable))
         {
-            return null;
+            // 'mask & Layer.Solid != Layer.None' without its parentheses (ADR-0042).
+            return operatorKind is BinaryOperatorKind.BitwiseAnd or BinaryOperatorKind.BitwiseOr or BinaryOperatorKind.ExclusiveOr
+                && ReportBitwiseBeforeComparison(syntax, left, right) ? Bad(syntax, left, right) : null;
         }
         switch (operatorKind)
         {
@@ -217,7 +298,7 @@ internal sealed partial class MethodBinder
     /// </summary>
     private bool ReportPlainEnumBits(SyntaxToken operatorToken, TypeSymbol enumType)
     {
-        if (enumType is SourceNamedTypeSymbol { IsFlags: false })
+        if (FlagsEnums.IsPlainNyxelEnum(enumType))
         {
             Report(DiagnosticDescriptors.BitwiseOnPlainEnum, operatorToken, operatorToken.Text, enumType.Name);
             return true;

@@ -933,6 +933,18 @@ public static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor EscapedNameNotInherited =
         Error("NYX2160", "'@{0}' is only for a name the base class or an interface has given, and '{1}' overrides and implements nothing; pick another name.");
 
+    public static readonly DiagnosticDescriptor IsOnFlagsEnum =
+        Error("NYX2161", "A value of the flags enum '{0}' can hold several cases at once, so 'is' doesn't check it; write {1}.");
+
+    public static readonly DiagnosticDescriptor HasFlagOfZero =
+        Error("NYX2162", "'{0}' is always true, because '{1}' is 0. To check for exactly that value, write '{2}'.");
+
+    public static readonly DiagnosticDescriptor HasFlagOfOtherEnum =
+        Error("NYX2163", "'{0}' is a value of '{1}', but 'HasFlag' is called on a value of '{2}', and takes a value of the same enum.");
+
+    public static readonly DiagnosticDescriptor HasFlagOnPlainEnum =
+        Error("NYX2164", "'HasFlag' is for flags enums, but '{0}' isn't one: its value is a single case{1}. If its values are meant to combine, declare it as 'flags enum {0}'.");
+
     private static DiagnosticDescriptor Error(string id, string messageFormat) =>
         new(id, DiagnosticSeverity.Error, messageFormat);
 }
