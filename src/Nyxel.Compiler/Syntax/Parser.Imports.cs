@@ -18,18 +18,18 @@ internal sealed partial class Parser
         {
             // C#'s 'using static System.MathF', Java's 'import static'.
             var staticKeyword = NextToken();
-            var type = ParseQualifiedName();
+            var type = ParseQualifiedName(NameUse.Reference);
             var typeName = type.DescendantTokens().Last(t => t.Kind == SyntaxKind.IdentifierToken).Text;
             Report(DiagnosticDescriptors.StaticImport, TextSpan.FromBounds(keyword.Span.Start, type.Span.End), typeName);
             SkipConsumed([keyword, staticKeyword, .. type.DescendantTokens()]);
             return null;
         }
-        var name = ParseQualifiedName();
+        var name = ParseQualifiedName(NameUse.Reference);
         if (At(SyntaxKind.EqualsToken))
         {
             // C#'s 'using Pb = ep.protocol'. The alias comes first, so it can't be read as 'under' in source order.
             var equals = NextToken();
-            var target = ParseQualifiedName();
+            var target = ParseQualifiedName(NameUse.Reference);
             Report(DiagnosticDescriptors.ImportAliasSyntax, TextSpan.FromBounds(keyword.Span.Start, target.Span.End), target.ToString(), name.ToString());
             SkipConsumed([keyword, .. name.DescendantTokens(), equals, .. target.DescendantTokens()]);
             return null;
@@ -44,7 +44,7 @@ internal sealed partial class Parser
         if (!AtLineBreak && (atUnder || Current.Kind == SyntaxKind.AsKeyword))
         {
             under = NextToken();
-            alias = ExpectIdentifier();
+            alias = ExpectTypeName();
             if (under.Kind == SyntaxKind.AsKeyword && !alias.IsMissing)
             {
                 // Python's and Kotlin's 'import x as y'; 'as' is a conversion in Nyxel (ADR-0014).

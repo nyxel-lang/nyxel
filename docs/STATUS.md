@@ -11,8 +11,9 @@
 - 接口、`object` 的变量收窄成 struct 以后，声明的类型有的函数照旧作用在原来的对象上，改 struct 自己的字段报 NYX2080（2026-12-22，ADR-0055）。原来 `if c is Cooldown { c.Tick() }` 的改动会悄悄丢掉。
 - `init` 里字段全部赋值之前，读还没赋值的字段、调用本类自己的函数是错误，class 可以把 `self` 交出去，struct 不行（2026-12-22，ADR-0056，NYX2155 到 NYX2157）。
 - struct 的全零合不合法由编译器看字段和 `init` 推断，合法的能直接 `new array<S>(n)`；`FirstOrDefault()`、`GetValueOrDefault(7)` 这类 .NET 函数会给出不合法的全零值时是错误（2026-12-22，ADR-0057，NYX2158、NYX2159）。`TryGetValue` 返回 `false` 时不能读 `out` 的值，规则定了，随 `out` 参数实现。
+- .NET 和引擎的名字是 Nyxel 的关键字时也能用了（2026-12-22，ADR-0058）：`event`、`property`、`extension`、`array` 只在一处是关键字，别的写 `@match`；自己起的名字不能是关键字（NYX1243 到 NYX1245、NYX2160）。特性定了用方括号写在声明前面，细节留到 M3，现在写了报 NYX1246。
 - 上次整理合并：2026-12-03，main 上 22e589f 到 1a54747（ADR-0052 继承和接口、ADR-0053 泛型、ADR-0054 扩展、命名 init）。
-- 最近一次全绿：2026-12-22，build.cmd `--test` 的各项分开并行跑的，11 + 2138 个测试，高亮快照 19 项，格式检查通过。
+- 最近一次全绿：2026-12-22，build.cmd `--test` 的各项分开并行跑的，11 + 2237 个测试，高亮快照 19 项，格式检查通过。
 
 ## 下一步
 
@@ -26,7 +27,6 @@
 
 整体 review（2026-12-22）找出的，建议下一轮一起讨论：
 
-- .NET 的参数名是 Nyxel 的关键字（`array`、`match`、`property`）：重写要照抄参数名（ADR-0052），`ICollection.CopyTo(array, index)` 因此实现不了，`FindIndex(match = ...)` 也写不出来。建议加转义写法，反引号（Swift、Kotlin）或 `@`（C#）。
 - flags enum 的 `mask is Layer.Ground` 是“完全等于”，读起来像“包含”。建议比整个值用 `==`，`is` 报错并提示 `HasFlag`（要改 ADR-0040 决策 2）。
 - 私有的 `static let` 用 PascalCase 还是 camelCase：命名表按非公开字段是 camelCase，例子和 samples 里两种都有（`DefaultCount`、`Neighbors`、`scale`）。做命名警告之前要定。
 - `let x: float = 7 % 2` 报错，`n % 2` 却可以：取余不丢小数，字面量的 `%` 要不要放开（ADR-0038 决策 1）。

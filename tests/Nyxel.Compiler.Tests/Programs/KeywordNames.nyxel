@@ -1,0 +1,72 @@
+namespace Programs
+
+import System
+import System.Collections
+import System.Collections.Generic
+import System.Security.Claims
+
+/// CopyTo's parameters are named as ICollection names them (ADR-0052), 'array' among them.
+class Dice : ICollection {
+    let rolls: List<int> = new List<int>()
+
+    public property Count: int { get = self.rolls.Count }
+    public property IsSynchronized: bool { get = false }
+    public property SyncRoot: object { get = self }
+
+    public func Add(self, roll: int) {
+        self.rolls.Add(roll)
+    }
+
+    public func CopyTo(self, array: Array, index: int) {
+        for i in 0..<self.rolls.Count {
+            array.SetValue(self.rolls[i], index + i)
+        }
+    }
+
+    public func GetEnumerator(self) -> IEnumerator = self.rolls.GetEnumerator()
+}
+
+/// 'match' is a keyword everywhere: ClaimsIdentity's parameter of that name is written with '@'.
+class Player : ClaimsIdentity {
+    public override func HasClaim(self, @match: Predicate<Claim>) -> bool {
+        let found = super.HasClaim(@match)
+        Console.WriteLine($"HasClaim: {found}")
+        return found
+    }
+}
+
+/// Keywords in one place, names everywhere else (ADR-0058).
+class Input {
+    public var event: string = "none"
+
+    public property property: int { get = self.event.Length }
+
+    public func Handle(self, event: string, extension: int = 0) -> string {
+        self.event = event
+        return $"{event} {self.property + extension}"
+    }
+}
+
+class Program {
+    static func Main() {
+        let dice = new Dice()
+        dice.Add(4)
+        dice.Add(6)
+        let array = new array<int>(4)
+        dice.CopyTo(array, index = 1)
+        Console.WriteLine(string.Join(", ", array))
+
+        let rolls = new List<int>(array)
+        Console.WriteLine(rolls.FindIndex(@match = func(x) = x > 5))
+        Console.WriteLine(new Player().HasClaim(@match = func(c) = c.Value == "admin"))
+
+        let input = new Input()
+        Console.WriteLine(input.Handle("jump"))
+        Console.WriteLine(input.Handle(event = "fire", extension = 10))
+        for property in array {
+            if property > 4 {
+                Console.WriteLine(property)
+            }
+        }
+    }
+}

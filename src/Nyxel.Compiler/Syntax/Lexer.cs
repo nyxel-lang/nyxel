@@ -31,6 +31,7 @@ internal sealed class Lexer
     {
         var lexer = new Lexer(text, diagnostics);
         lexer.Run();
+        lexer.FindArrayKeywords();
         return lexer._tokens.ToImmutable();
     }
 
@@ -137,7 +138,8 @@ internal sealed class Lexer
 
             var start = _position;
             var (kind, value) = LexToken();
-            var text = _text.ToString(TextSpan.FromBounds(start, _position));
+            var isEscaped = kind == SyntaxKind.IdentifierToken && _text[start] == '@';
+            var text = _text.ToString(TextSpan.FromBounds(isEscaped ? start + 1 : start, _position));
 
             // A token that opened a string ('$"'), closed a hole ('}') or started a format (':') is followed by
             // string content, not trivia: in $"{a} b" the space belongs to the text.
@@ -145,10 +147,30 @@ internal sealed class Lexer
             var trailing = _modes.TryPeek(out var after) && after.Kind != ModeKind.Hole
                 ? []
                 : LexTrivia(leading: false, ref noLineBreak);
-            _tokens.Add(new SyntaxToken(kind, start, text, value, leading, trailing, sawLineBreak));
+            _tokens.Add(new SyntaxToken(kind, start, text, value, leading, trailing, sawLineBreak, isEscaped: isEscaped));
             if (kind == SyntaxKind.EndOfFileToken)
             {
                 break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// <c>array</c>, <c>array2d</c> and <c>array3d</c> are keywords just before a <c>&lt;</c>, where they start a type, and
+    /// names everywhere else (ADR-0058): <c>array: array&lt;int&gt;</c>. After <c>.</c> and <c>func</c> a name is
+    /// expected whatever follows. A missing <c>&lt;</c> where a type belongs is left to the parser.
+    /// </summary>
+    private void FindArrayKeywords()
+    {
+        for (var i = 0; i + 1 < _tokens.Count; i++)
+        {
+            var token = _tokens[i];
+            if (token is { Kind: SyntaxKind.IdentifierToken, IsEscaped: false }
+                && _tokens[i + 1] is { Kind: SyntaxKind.LessThanToken, HasLeadingLineBreak: false }
+                && SyntaxFacts.GetContextualKeywordKind(token.Text) is var kind && SyntaxFacts.IsArrayKeyword(kind)
+                && !(i > 0 && _tokens[i - 1].Kind is SyntaxKind.DotToken or SyntaxKind.QuestionDotToken or SyntaxKind.FuncKeyword))
+            {
+                _tokens[i] = token.WithKind(kind);
             }
         }
     }
@@ -386,6 +408,10 @@ internal sealed class Lexer
                     return (SyntaxKind.InterpolatedStringStartToken, null);
                 }
                 return LexVerbatimString(start);
+            case '@' when IsIdentifierStart(Current):
+                // '@match': a name, whatever the word is elsewhere (ADR-0058). The parser checks where it may be used.
+                LexIdentifierOrKeyword();
+                return (SyntaxKind.IdentifierToken, null);
             case '\'':
                 return LexCharacterLiteral(start);
             default:

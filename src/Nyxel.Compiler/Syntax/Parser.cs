@@ -57,6 +57,10 @@ internal sealed partial class Parser
         {
             _position++;
         }
+        if (token.IsEscaped && !SyntaxFacts.NeedsEscape(token.Text))
+        {
+            Report(DiagnosticDescriptors.UnneededEscape, token.Span, token.Text);
+        }
         _lineBreakAllowed = false;
         _previousTokenEnd = token.Span.End;
         if (_skipped.Count > 0)
@@ -147,19 +151,23 @@ internal sealed partial class Parser
     }
 
     /// <summary>A name. A '_' here is reported (ADR-0026: it is not a name) and taken in the name's place.</summary>
-    private SyntaxToken ExpectIdentifier()
+    private SyntaxToken ExpectIdentifier(NameUse use = NameUse.Declared)
     {
         if (Current.Kind == SyntaxKind.UnderscoreToken && !AtLineBreak)
         {
             Report(DiagnosticDescriptors.DiscardAsName, Current.Span);
             return NextToken();
         }
-        return Expect(SyntaxKind.IdentifierToken);
+        if (At(SyntaxKind.IdentifierToken))
+        {
+            return NextIdentifier(use);
+        }
+        return IsKeywordAsNameAhead(use) ? NextKeywordAsName(use) : Expect(SyntaxKind.IdentifierToken);
     }
 
     /// <summary>A name, or '_' where the value is not needed (ADR-0026): deconstruction, case fields, <c>catch</c>.</summary>
     private SyntaxToken ExpectIdentifierOrDiscard() =>
-        Current.Kind == SyntaxKind.UnderscoreToken && !AtLineBreak ? NextToken() : Expect(SyntaxKind.IdentifierToken);
+        Current.Kind == SyntaxKind.UnderscoreToken && !AtLineBreak ? NextToken() : ExpectIdentifier();
 
     private SyntaxToken Missing(SyntaxKind kind)
     {
@@ -264,7 +272,7 @@ internal sealed partial class Parser
 
     private static string Describe(SyntaxToken token) => token.Kind switch
     {
-        SyntaxKind.IdentifierToken => $"'{token.Text}'",
+        SyntaxKind.IdentifierToken => $"'{(token.IsEscaped ? "@" : "")}{token.Text}'",
         SyntaxKind.NumericLiteralToken or SyntaxKind.StringLiteralToken => $"{token.Text}",
         SyntaxKind.EndOfFileToken => "the end of the file",
         _ => SyntaxFacts.GetDisplayText(token.Kind),
@@ -317,14 +325,14 @@ internal sealed partial class Parser
     /// </summary>
     private bool LooksLikeLineAfterMissingClose() =>
         Current.Kind == SyntaxKind.CloseBraceToken
-        || (Current.HasLeadingLineBreak && (IsStatementKeyword(Current.Kind) || IsBranchingStatementAhead()));
+        || (Current.HasLeadingLineBreak && (IsStatementKeyword(Current.Kind) || IsContextualDeclarationAhead() || IsBranchingStatementAhead()));
 
     private static bool IsStatementKeyword(SyntaxKind kind) => kind is SyntaxKind.LetKeyword or SyntaxKind.VarKeyword
         or SyntaxKind.WhileKeyword or SyntaxKind.ForKeyword or SyntaxKind.ReturnKeyword or SyntaxKind.GiveKeyword
         or SyntaxKind.ThrowKeyword or SyntaxKind.BreakKeyword or SyntaxKind.ContinueKeyword or SyntaxKind.EmitKeyword
-        or SyntaxKind.UsingKeyword or SyntaxKind.FuncKeyword or SyntaxKind.PropertyKeyword or SyntaxKind.InitKeyword
-        or SyntaxKind.EventKeyword or SyntaxKind.OperatorKeyword or SyntaxKind.ClassKeyword or SyntaxKind.StructKeyword or SyntaxKind.EnumKeyword
-        or SyntaxKind.InterfaceKeyword or SyntaxKind.ExtensionKeyword or SyntaxKind.PublicKeyword
+        or SyntaxKind.UsingKeyword or SyntaxKind.FuncKeyword or SyntaxKind.InitKeyword
+        or SyntaxKind.OperatorKeyword or SyntaxKind.ClassKeyword or SyntaxKind.StructKeyword or SyntaxKind.EnumKeyword
+        or SyntaxKind.InterfaceKeyword or SyntaxKind.PublicKeyword
         or SyntaxKind.ProtectedKeyword or SyntaxKind.PrivateKeyword or SyntaxKind.StaticKeyword
         or SyntaxKind.OverrideKeyword or SyntaxKind.CaseKeyword;
 }

@@ -46,6 +46,8 @@ internal sealed partial class Parser
         _statementStart = _position;
         StatementSyntax? statement = Current.Kind switch
         {
+            _ when IsKeywordAsValueAhead() => ParseExpressionOrAssignmentStatement(),
+            _ when IsContextualDeclarationAhead() => ReportInvalidStatementStart(),
             SyntaxKind.LetKeyword or SyntaxKind.VarKeyword => ParseLocalDeclaration(),
             SyntaxKind.IfKeyword or SyntaxKind.TryKeyword => ParseBranchingStatement(),
             SyntaxKind.GiveKeyword => new GiveStatementSyntax(NextToken(), ParseExpression()),

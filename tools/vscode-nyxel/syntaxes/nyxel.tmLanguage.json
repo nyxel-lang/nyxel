@@ -101,6 +101,7 @@
     },
     "keywords": {
       "patterns": [
+        { "name": "variable.other.nyxel", "match": "@[A-Za-z_]\\w*" },
         {
           "match": "(?:^|(?<=\\{))\\s*(?:(public|private)\\s+)?(get|set)\\b",
           "captures": {
@@ -132,7 +133,15 @@
         { "name": "variable.language.super.nyxel", "match": "\\bsuper\\b" },
         { "name": "variable.language.discard.nyxel", "match": "\\b_\\b" },
         { "name": "storage.modifier.nyxel", "match": "\\bflags(?=[ \\t]+enum\\b)" },
-        { "name": "storage.type.nyxel", "match": "\\b(let|var|func|init|property|operator|class|struct|interface|enum|case|extension|event)\\b" },
+        { "name": "storage.type.nyxel", "match": "\\b(let|var|func|init|operator|class|struct|interface|enum|case)\\b" },
+        {
+          "match": "(?:^[ \\t]*|(?<=public |protected |private |static |virtual |override |abstract |sealed ))(property|event)(?=[ \\t]+(?!(?:is|as|and|or|in|then|else)\\b)[\\w@])",
+          "captures": { "1": { "name": "storage.type.nyxel" } }
+        },
+        {
+          "match": "(?:^[ \\t]*|(?<=public ))(extension)(?=<|[ \\t]+(?!(?:is|as|and|or|in|then|else)\\b)[\\w@])",
+          "captures": { "1": { "name": "storage.type.nyxel" } }
+        },
         { "name": "storage.modifier.nyxel", "match": "\\b(public|private|protected|static|virtual|override|abstract|sealed|out|ref|using|async)\\b" },
         { "name": "keyword.operator.arrow.nyxel", "match": "->" }
       ]
@@ -143,7 +152,7 @@
           "name": "storage.type.primitive.nyxel",
           "match": "\\b(bool|byte|sbyte|short|ushort|int|uint|long|ulong|float|double|decimal|char|string|object)\\b"
         },
-        { "name": "storage.type.array.nyxel", "match": "\\b(array|array2d|array3d)\\b" }
+        { "name": "storage.type.array.nyxel", "match": "\\b(array|array2d|array3d)(?=[ \\t]*<)" }
       ]
     }
   }

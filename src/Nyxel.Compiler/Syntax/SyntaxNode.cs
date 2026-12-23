@@ -132,7 +132,8 @@ public sealed class SyntaxToken : SyntaxNode
         ImmutableArray<SyntaxTrivia> leadingTrivia,
         ImmutableArray<SyntaxTrivia> trailingTrivia,
         bool hasLeadingLineBreak,
-        bool isMissing = false)
+        bool isMissing = false,
+        bool isEscaped = false)
         : base(kind)
     {
         Position = position;
@@ -142,6 +143,7 @@ public sealed class SyntaxToken : SyntaxNode
         TrailingTrivia = trailingTrivia;
         HasLeadingLineBreak = hasLeadingLineBreak;
         IsMissing = isMissing;
+        IsEscaped = isEscaped;
     }
 
     internal static SyntaxToken Missing(SyntaxKind kind, int position) =>
@@ -150,7 +152,14 @@ public sealed class SyntaxToken : SyntaxNode
     /// <summary>Start of the token text, after its leading trivia.</summary>
     public int Position { get; }
 
+    /// <summary>The token as written, except that a name written with <c>@</c> is here without it (<see cref="IsEscaped"/>).</summary>
     public string Text { get; }
+
+    /// <summary>
+    /// A name written <c>@match</c> (ADR-0058): a keyword that is the name of something here. The <c>@</c> is part of
+    /// the token's span and of the source text, but not of the name.
+    /// </summary>
+    public bool IsEscaped { get; }
 
     /// <summary>The value of a literal: <see cref="ulong"/> or <see cref="double"/> for numbers, the unescaped string for strings.</summary>
     public object? Value { get; }
@@ -168,7 +177,7 @@ public sealed class SyntaxToken : SyntaxNode
     /// <summary>True for a zero-width token the parser inserted where a required token was absent.</summary>
     public bool IsMissing { get; }
 
-    public override TextSpan Span => new(Position, Text.Length);
+    public override TextSpan Span => new(Position, Text.Length + (IsEscaped ? 1 : 0));
 
     public override TextSpan FullSpan => TextSpan.FromBounds(
         Position - LeadingTrivia.Sum(t => t.Text.Length),
@@ -177,7 +186,11 @@ public sealed class SyntaxToken : SyntaxNode
     public override IEnumerable<SyntaxNode> GetChildren() => [];
 
     internal SyntaxToken WithLeadingTrivia(ImmutableArray<SyntaxTrivia> leadingTrivia) =>
-        new(Kind, Position, Text, Value, leadingTrivia, TrailingTrivia, HasLeadingLineBreak, IsMissing);
+        new(Kind, Position, Text, Value, leadingTrivia, TrailingTrivia, HasLeadingLineBreak, IsMissing, IsEscaped);
+
+    /// <summary>The same token read as a keyword or as a name: which one a contextual keyword is depends on where it is.</summary>
+    internal SyntaxToken WithKind(SyntaxKind kind) =>
+        new(kind, Position, Text, Value, LeadingTrivia, TrailingTrivia, HasLeadingLineBreak, IsMissing, IsEscaped);
 
     internal void WriteTo(StringBuilder builder, bool leading, bool trailing)
     {
@@ -187,6 +200,10 @@ public sealed class SyntaxToken : SyntaxNode
             {
                 builder.Append(trivia.Text);
             }
+        }
+        if (IsEscaped)
+        {
+            builder.Append('@');
         }
         builder.Append(Text);
         if (trailing)

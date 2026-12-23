@@ -439,6 +439,18 @@ public static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor ForAwait =
         Error("NYX1233", "Write 'await for {0} in ...': a statement that waits starts with 'await', as 'await using' does.");
 
+    public static readonly DiagnosticDescriptor KeywordAsName =
+        Error("NYX1243", "'{0}' is a keyword{1}.");
+
+    public static readonly DiagnosticDescriptor EscapedDeclaration =
+        Error("NYX1244", "'@' is for a keyword that other code uses as a name, such as a .NET parameter; a name given here can't be '{0}': pick another.");
+
+    public static readonly DiagnosticDescriptor UnneededEscape =
+        Error("NYX1245", "'{0}' can be a name as it is; write it without '@'.");
+
+    public static readonly DiagnosticDescriptor AttributeNotSupported =
+        Error("NYX1246", "Attributes are not supported by the compiler yet{0}.");
+
     // Semantic analysis (docs/design/semantic-analysis.md).
 
     public static readonly DiagnosticDescriptor NotSupportedYet =
@@ -917,6 +929,9 @@ public static class DiagnosticDescriptors
 
     public static readonly DiagnosticDescriptor NewIsInvalidZeros =
         Error("NYX2159", "'new {0}()' is all zeros, and that isn't a valid '{0}': {1}; give it its values.");
+
+    public static readonly DiagnosticDescriptor EscapedNameNotInherited =
+        Error("NYX2160", "'@{0}' is only for a name the base class or an interface has given, and '{1}' overrides and implements nothing; pick another name.");
 
     private static DiagnosticDescriptor Error(string id, string messageFormat) =>
         new(id, DiagnosticSeverity.Error, messageFormat);

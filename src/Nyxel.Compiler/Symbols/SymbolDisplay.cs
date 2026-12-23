@@ -1,3 +1,4 @@
+using Nyxel.Compiler.Syntax;
 using SpecialType = Microsoft.CodeAnalysis.SpecialType;
 
 namespace Nyxel.Compiler.Symbols;
@@ -15,12 +16,12 @@ public static class SymbolDisplay
             $"init {FormatType(namedInit.ContainingType)}.{namedInit.Name}({FormatParameters(namedInit)})",
         MethodSymbol { MethodKind: MethodKind.Constructor } constructor =>
             $"init {FormatType(constructor.ContainingType)}({FormatParameters(constructor)})",
-        MethodSymbol method => $"{FormatType(method.ContainingType)}.{method.Name}{FormatTypeArguments(method)}({FormatParameters(method)})"
+        MethodSymbol method => $"{FormatType(method.ContainingType)}.{SyntaxFacts.EscapeName(method.Name)}{FormatTypeArguments(method)}({FormatParameters(method)})"
             + (method.ReturnsVoid ? "" : $" -> {FormatType(method.ReturnType)}"),
         SourceEnumCaseSymbol { HasData: true } dataCase => $"{FormatType(dataCase.ContainingType)}.{dataCase.Name}({string.Join(", ", dataCase.Items.Select(FormatParameter))})",
-        FieldSymbol field => $"{FormatType(field.ContainingType)}.{field.Name}",
+        FieldSymbol field => $"{FormatType(field.ContainingType)}.{SyntaxFacts.EscapeName(field.Name)}",
         PropertySymbol { IsIndexer: true } indexer => $"{FormatType(indexer.ContainingType)}[{string.Join(", ", indexer.Parameters.Select(FormatParameter))}]",
-        PropertySymbol property => $"{FormatType(property.ContainingType)}.{property.Name}",
+        PropertySymbol property => $"{FormatType(property.ContainingType)}.{SyntaxFacts.EscapeName(property.Name)}",
         NamespaceSymbol ns => ns.FullName,
         _ => symbol.Name,
     };
@@ -54,7 +55,7 @@ public static class SymbolDisplay
 
     private static string FormatParameters(MethodSymbol method) => string.Join(", ", method.Parameters.Select(FormatParameter));
 
-    private static string FormatParameter(ParameterSymbol parameter) => $"{parameter.Name}: {FormatType(parameter.Type)}";
+    private static string FormatParameter(ParameterSymbol parameter) => $"{SyntaxFacts.EscapeName(parameter.Name)}: {FormatType(parameter.Type)}";
 
     /// <summary>The Nyxel keyword for a built-in type (ADR-0007), or null.</summary>
     public static string? Keyword(SpecialType type) => type switch

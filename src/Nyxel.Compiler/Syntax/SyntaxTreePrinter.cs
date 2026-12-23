@@ -27,7 +27,7 @@ public static class SyntaxTreePrinter
             {
                 writer.WriteLine($"{padding}SkippedTokens {Quote(trivia.Text.Trim())}");
             }
-            var value = token.IsMissing ? "<missing>" : Quote(token.Text);
+            var value = token.IsMissing ? "<missing>" : Quote(token.IsEscaped ? "@" + token.Text : token.Text);
             writer.WriteLine($"{padding}{token.Kind} {value}");
             return;
         }

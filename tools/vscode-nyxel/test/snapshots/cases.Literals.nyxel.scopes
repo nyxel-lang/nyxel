@@ -102,6 +102,24 @@
   "_"=variable.language.discard
 > super.Contextual()
   "super"=variable.language.super
+> /// Keywords in one place, names in others (ADR-0058); '@' before a name that is a keyword.
+  "/// Keywords in one place, names in others (ADR-0058); '@' before a name that is a keyword."=comment.line.documentation
+> class Names : Node {
+  "class"=storage.type
+> public static property event: int { get = 1 }
+  "public"=storage.modifier  |  "static"=storage.modifier  |  "property"=storage.type  |  "int"=storage.type.primitive  |  "get"=storage.type.accessor  |  "1"=constant.numeric.decimal
+> public event property(extension: int)
+  "public"=storage.modifier  |  "event"=storage.type  |  "int"=storage.type.primitive
+> public override func _Input(self, event: InputEvent, property: string) {
+  "public"=storage.modifier  |  "override"=storage.modifier  |  "func"=storage.type  |  "self"=variable.language.self  |  "string"=storage.type.primitive
+> let array: array<int> = new array<int>(3)
+  "let"=storage.type  |  "array"=storage.type.array  |  "int"=storage.type.primitive  |  "new"=keyword.other.new  |  "array"=storage.type.array  |  "int"=storage.type.primitive  |  "3"=constant.numeric.decimal
+> array[0] = property.Length + array.Length
+  "0"=constant.numeric.decimal
+> settings.@match = curve.AddPoint(array[0], @out = event)
+  "@match"=variable.other  |  "0"=constant.numeric.decimal  |  "@out"=variable.other
+> extension array<int> {
+  "extension"=storage.type  |  "array"=storage.type.array  |  "int"=storage.type.primitive
 > /// class enum（ADR-0039）：递归的 case 要放在堆上。
   "/// class enum（ADR-0039）：递归的 case 要放在堆上。"=comment.line.documentation
 > class enum Tree {

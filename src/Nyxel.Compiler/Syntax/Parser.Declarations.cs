@@ -17,6 +17,7 @@ internal sealed partial class Parser
     private enum ParameterContext
     {
         Function,
+        Init,
         Lambda,
         EnumCase,
         Event,
@@ -41,7 +42,7 @@ internal sealed partial class Parser
             {
                 case SyntaxKind.NamespaceKeyword:
                     {
-                        var declaration = new NamespaceDeclarationSyntax(NextToken(), ParseQualifiedName());
+                        var declaration = new NamespaceDeclarationSyntax(NextToken(), ParseQualifiedName(NameUse.Declared));
                         if (@namespace != null)
                         {
                             Report(DiagnosticDescriptors.DuplicateNamespace, declaration.Span);
@@ -98,14 +99,14 @@ internal sealed partial class Parser
     }
 
     /// <summary>A dotted name in a namespace or import: <c>System.Collections.Generic</c>.</summary>
-    private NameSyntax ParseQualifiedName()
+    private NameSyntax ParseQualifiedName(NameUse use)
     {
-        NameSyntax name = new IdentifierNameSyntax(ExpectIdentifier());
+        NameSyntax name = new IdentifierNameSyntax(ExpectIdentifier(use));
         while (At(SyntaxKind.DotToken))
         {
             var dot = NextToken();
             CheckOperatorAtLineEnd(dot);
-            name = new QualifiedNameSyntax(name, dot, new IdentifierNameSyntax(ExpectIdentifier()));
+            name = new QualifiedNameSyntax(name, dot, new IdentifierNameSyntax(ExpectIdentifier(use)));
         }
         return name;
     }
@@ -116,6 +117,7 @@ internal sealed partial class Parser
     private MemberDeclarationSyntax? ParseMemberDeclaration(MemberContext context)
     {
         SkipFlagsAttribute();
+        SkipAttributes();
         var first = Current;
         var modifiers = ParseModifiers();
         // Members are private by default; 'private' is only written on accessors (ADR-0026) and on 'init',
@@ -133,7 +135,7 @@ internal sealed partial class Parser
         {
             return null;
         }
-        MemberDeclarationSyntax? member = Current.Kind switch
+        MemberDeclarationSyntax? member = DeclarationKeywordKind switch
         {
             _ when modifiers.Count > 0 && AtLineBreak => null,
             _ when AtEnumDeclaration() => ParseEnumDeclaration(modifiers),
@@ -252,7 +254,7 @@ internal sealed partial class Parser
             SyntaxKind.StructKeyword => SyntaxKind.StructDeclaration,
             _ => SyntaxKind.InterfaceDeclaration,
         };
-        var identifier = ExpectIdentifier();
+        var identifier = ExpectTypeName();
         var typeParameters = At(SyntaxKind.LessThanToken) ? ParseTypeParameterList() : null;
         var baseList = At(SyntaxKind.ColonToken) ? ParseBaseList() : null;
         var (open, members, close) = ParseMemberBody(kind == SyntaxKind.InterfaceDeclaration ? MemberContext.Interface : MemberContext.Type);
@@ -277,7 +279,7 @@ internal sealed partial class Parser
 
     private ExtensionDeclarationSyntax ParseExtensionDeclaration(SyntaxList<SyntaxToken> modifiers)
     {
-        var keyword = NextToken();
+        var keyword = NextKeyword(SyntaxKind.ExtensionKeyword);
         var typeParameters = At(SyntaxKind.LessThanToken) ? ParseTypeParameterList() : null;
         var type = ParseType();
         if (typeParameters != null)
@@ -343,7 +345,7 @@ internal sealed partial class Parser
     {
         var kindKeyword = Current.Kind == SyntaxKind.EnumKeyword ? null : NextToken();
         var keyword = NextToken();
-        var identifier = ExpectIdentifier();
+        var identifier = ExpectTypeName();
         var baseList = At(SyntaxKind.ColonToken) ? ParseBaseList() : null;
         var open = ExpectOpenBrace();
         var saved = _bracketDepth;
@@ -357,6 +359,7 @@ internal sealed partial class Parser
                 var start = _position;
                 var errors = ErrorCount;
                 AllowLineBreak();
+                SkipAttributes();
                 var isCase = Current.Kind == SyntaxKind.CaseKeyword;
                 if (isCase)
                 {
@@ -515,7 +518,7 @@ internal sealed partial class Parser
     private FunctionDeclarationSyntax ParseFunctionDeclaration(SyntaxList<SyntaxToken> modifiers)
     {
         var funcKeyword = NextToken();
-        var identifier = ExpectIdentifier();
+        var identifier = ExpectIdentifier(NameUse.MaybeInherited);
         var typeParameters = At(SyntaxKind.LessThanToken) ? ParseTypeParameterList() : null;
         var parameters = ParseParameterList(ParameterContext.Function);
         var returnType = TryParseReturnType();
@@ -566,19 +569,19 @@ internal sealed partial class Parser
     private InitDeclarationSyntax ParseInitDeclaration(SyntaxList<SyntaxToken> modifiers)
     {
         var initKeyword = NextToken();
-        var identifier = TryEat(SyntaxKind.IdentifierToken);
-        var parameters = ParseParameterList(ParameterContext.Function);
+        var identifier = At(SyntaxKind.IdentifierToken) || IsKeywordAsNameAhead(NameUse.Declared) ? ExpectIdentifier() : null;
+        var parameters = ParseParameterList(ParameterContext.Init);
         return new InitDeclarationSyntax(modifiers, initKeyword, identifier, parameters, ParseBlock());
     }
 
     private MemberDeclarationSyntax ParsePropertyDeclaration(SyntaxList<SyntaxToken> modifiers)
     {
-        var propertyKeyword = NextToken();
+        var propertyKeyword = NextKeyword(SyntaxKind.PropertyKeyword);
         if (At(SyntaxKind.SelfKeyword))
         {
             return ParseIndexerDeclaration(modifiers, propertyKeyword);
         }
-        var identifier = ExpectIdentifier();
+        var identifier = ExpectIdentifier(NameUse.MaybeInherited);
         var typeAnnotation = ExpectTypeAnnotation();
         var initializer = TryParseInitializer();
         var accessors = ParseAccessorList();
@@ -685,7 +688,7 @@ internal sealed partial class Parser
 
     private EventDeclarationSyntax ParseEventDeclaration(SyntaxList<SyntaxToken> modifiers)
     {
-        var eventKeyword = NextToken();
+        var eventKeyword = NextKeyword(SyntaxKind.EventKeyword);
         var identifier = ExpectIdentifier();
         var parameters = ParseParameterList(ParameterContext.Event);
         // The 'add' / 'remove' accessors of C# (ADR-0029): reported and skipped whole.
@@ -715,6 +718,7 @@ internal sealed partial class Parser
 
     private BaseParameterSyntax ParseParameter(ParameterContext context, int index)
     {
+        SkipAttributes();
         var isSelf = Current.Kind == SyntaxKind.SelfKeyword
             || (Current.Kind == SyntaxKind.VarKeyword && Peek(1).Kind == SyntaxKind.SelfKeyword);
         if (isSelf)
@@ -725,7 +729,7 @@ internal sealed partial class Parser
             {
                 Report(DiagnosticDescriptors.OperatorSelf, self.Span);
             }
-            else if (context != ParameterContext.Function)
+            else if (context is not (ParameterContext.Function or ParameterContext.Init))
             {
                 Report(DiagnosticDescriptors.UnexpectedToken, self.Span, "'self'");
             }
@@ -748,7 +752,7 @@ internal sealed partial class Parser
             SkipCurrentToken();
         }
 
-        var identifier = ExpectIdentifier();
+        var identifier = ExpectIdentifier(context == ParameterContext.Function ? NameUse.MaybeInherited : NameUse.Declared);
         SyntaxToken? colon = null;
         SyntaxToken? refKind = null;
         TypeSyntax? type = null;
@@ -796,7 +800,7 @@ internal sealed partial class Parser
                 Report(DiagnosticDescriptors.VarianceModifier, Current.Span, Peek(1).Text, Current.Text);
                 SkipCurrentToken();
             }
-            var identifier = ExpectIdentifier();
+            var identifier = ExpectTypeName();
             TypeParameterConstraintClauseSyntax? clause = null;
             if (At(SyntaxKind.ColonToken))
             {

@@ -46,7 +46,7 @@ M3 以后是草案，随 M1 的语法讨论细化。
 - [ ] class / struct / 接口 / 泛型 / 空值安全 / 模式匹配完整
 - [ ] 调用任意 C# 库；C# 调用 Nyxel 编出的程序集，文档注释转成 XML 文档文件（ADR-0035）
 - [ ] Nyxel.Sdk：`.nyxelproj` 用 `dotnet build` 构建
-- 待定（启动时列出的问题）：特性（attribute）的写法和使用范围（含用特性标明 struct 的全零合法，ADR-0057），取类型对象和成员名字的写法（C# 的 `typeof` / `nameof`，ADR-0042 决策 7）；实现返回 `Task` / `ValueTask` 的 .NET 成员（language-reference“协程”的待定）；源生成器能否作用于 Nyxel 代码；反射、动态调用；是否允许 `unsafe` / P/Invoke
+- 待定（启动时列出的问题）：特性（attribute）的细节（写在声明前面、用方括号已定，ADR-0058；能写在哪、目标、参数、要不要单独占一行、怎么声明自己的，含用特性标明 struct 的全零合法，ADR-0057），取类型对象和成员名字的写法（C# 的 `typeof` / `nameof`，ADR-0042 决策 7）；实现返回 `Task` / `ValueTask` 的 .NET 成员（language-reference“协程”的待定）；源生成器能否作用于 Nyxel 代码；反射、动态调用；是否允许 `unsafe` / P/Invoke
 
 ## M4 游戏脚本特性与宿主（草案）
 

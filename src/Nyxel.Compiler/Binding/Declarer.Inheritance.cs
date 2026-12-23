@@ -367,6 +367,11 @@ internal sealed partial class Declarer
                 CheckAbstractMembersOverridden(type);
             }
         }
+        // Once every type has said what implements its interfaces: a base class's function may be one of them.
+        foreach (var type in _types)
+        {
+            CheckEscapedNames(type);
+        }
 
         static int Depth(TypeSymbol? type, Dictionary<SourceNamedTypeSymbol, int> depths)
         {
@@ -565,7 +570,7 @@ internal sealed partial class Declarer
             }
             if (mine.Name != theirs.Name)
             {
-                return (mine.Identifier, $"the parameter is named '{theirs.Name}'");
+                return (mine.Identifier, $"the parameter is named '{SyntaxFacts.EscapeName(theirs.Name)}'");
             }
         }
         if (!TypeFits(map(written.ReturnType), method.ReturnType, mayDropNullable: true))
@@ -616,6 +621,34 @@ internal sealed partial class Declarer
                 context.Report(DiagnosticDescriptors.SameNameAsBaseMember, type.SyntaxTree, location, member.Name, SymbolDisplay.FormatType(baseType));
             }
             return;
+        }
+    }
+
+    /// <summary>
+    /// A function or property, and the parameters of a function, are named with <c>@</c> only when they override or
+    /// implement something that is named so (ADR-0058). An override's names were compared with the base type's; the same
+    /// goes for an implementation, also for one that doesn't fit its interface and was reported.
+    /// </summary>
+    private void CheckEscapedNames(SourceNamedTypeSymbol type)
+    {
+        foreach (var member in type.GetMembers())
+        {
+            IEnumerable<SyntaxNode> names = member switch
+            {
+                SourceMethodSymbol { MethodKind: MethodKind.Ordinary, IsOverride: false } method =>
+                    method.Parameters.Cast<SourceParameterSymbol>().Select(p => p.Identifier).Prepend(method.NameLocation),
+                SourcePropertySymbol { IsOverride: false } property => [property.Syntax.Identifier],
+                _ => [],
+            };
+            var escaped = names.OfType<SyntaxToken>().Where(n => n.IsEscaped && SyntaxFacts.NeedsEscape(n.Text)).ToList();
+            if (escaped.Count == 0 || _implementations.ContainsKey(member) || type.AllInterfaces().Any(i => !i.GetMembers(member.Name).IsEmpty))
+            {
+                continue;
+            }
+            foreach (var name in escaped)
+            {
+                context.Report(DiagnosticDescriptors.EscapedNameNotInherited, type.SyntaxTree, name, name.Text, member.Name);
+            }
         }
     }
 
@@ -969,9 +1002,9 @@ internal sealed partial class Declarer
     internal static string Declaration(MethodSymbol method, string? modifier)
     {
         var self = method.ChangesSelf ? "var self" : "self";
-        var parameters = method.Parameters.Select(p => $"{p.Name}: {RefText(p.RefKind)}{SymbolDisplay.FormatType(p.Type)}{DefaultValueText(p)}").Prepend(self);
+        var parameters = method.Parameters.Select(p => $"{SyntaxFacts.EscapeName(p.Name)}: {RefText(p.RefKind)}{SymbolDisplay.FormatType(p.Type)}{DefaultValueText(p)}").Prepend(self);
         var returns = method.ReturnsVoid ? "" : $" -> {SymbolDisplay.FormatType(method.ReturnType)}";
-        return $"{Visibility(method.Accessibility)} {(modifier is null ? "" : modifier + " ")}func {method.Name}{TypeParameterListText(method)}({string.Join(", ", parameters)}){returns}";
+        return $"{Visibility(method.Accessibility)} {(modifier is null ? "" : modifier + " ")}func {SyntaxFacts.EscapeName(method.Name)}{TypeParameterListText(method)}({string.Join(", ", parameters)}){returns}";
     }
 
     /// <summary>
@@ -986,7 +1019,7 @@ internal sealed partial class Declarer
             (false, true) => " { set }",
             _ => "",
         };
-        return $"{Visibility(property.Accessibility)} {(modifier is null ? "" : modifier + " ")}property {property.Name}: {SymbolDisplay.FormatType(property.Type)}{accessors}";
+        return $"{Visibility(property.Accessibility)} {(modifier is null ? "" : modifier + " ")}property {SyntaxFacts.EscapeName(property.Name)}: {SymbolDisplay.FormatType(property.Type)}{accessors}";
     }
 
     /// <summary>The quoted declaration, and for a property with both accessors <c>with 'get' and 'set'</c> after it.</summary>

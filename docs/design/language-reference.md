@@ -123,6 +123,34 @@ class Program {
 
 关键字用完整英文单词；只有在主流语言里通用、能读出来的缩写可以例外（`var`、`func`、`enum`、`struct`、`init`）。不用 `fn`、`pub`、`mut`、`impl` 这类缩写。拿不准的细节优先参照 Swift。
 
+### 关键字当名字（ADR-0058）
+
+```nyxel
+public class Player : Node {
+    public override func _Input(self, event: InputEvent) {      // event 在这里只是个名字
+        if event.IsActionPressed("jump") { self.Jump() }
+    }
+}
+
+settings.@match = 0.5                                           // C# 的成员叫 match
+curve.AddPoint(p, @out = handle)                                // C# 的参数叫 out
+```
+
+- 有些词只在一处是关键字，别处都是普通的名字：
+  - `event`、`property`、`extension` 在声明的开头（修饰符后面）；
+  - `array`、`array2d`、`array3d` 在写类型时，也就是后面跟着 `<`：`array: array<int>`。类型、类型参数、命名空间别名不能叫这几个名字；
+  - `get` / `set` 在属性的访问器里，`flags` 在 `enum` 前面，`under` 在导入行，`all` / `any` 在 `await` 和 `{` 之间。
+- 其余的关键字哪里都不能直接当名字。.NET 或引擎的参数、成员正好叫这个名字时，前面写 `@`，同 C#；`@` 不算名字的一部分。
+  - 重写和实现时照抄来的参数名、函数名、属性名也这样写，函数里用它时同样：
+
+    ```nyxel
+    public override func HasClaim(self, @match: Predicate<Claim>) -> bool = super.HasClaim(@match)
+    ```
+
+  - 命名实参也写 `@`：`list.FindIndex(@match = func(x) = x > 5)`，或者按位置传。
+- 自己起的名字不能是关键字，写 `@` 也不行：`let match = ...` 和 `let @match = ...` 都是编译错误，换个名字（`let found = ...`）。
+- 不是关键字的名字前面写 `@` 是编译错误，`@event`、`@array` 也是。
+
 ## 注释（ADR-0007、ADR-0035）
 
 ```nyxel
@@ -294,7 +322,7 @@ class Shooter : Behaviour {
 }
 ```
 
-- 数组类型写 `array<T>`，就是 .NET 的 `T[]`。`array` 是小写关键字，和 `int`、`string` 一样不能当名字用。
+- 数组类型写 `array<T>`，就是 .NET 的 `T[]`。`array` 只在写类型时是关键字，别处能当名字（ADR-0058）：`CopyTo(self, array: array<int>, index: int)`。
 - `array<Item?>` 是元素可能为空，`array<Item>?` 是数组本身可能为空；数组的数组写 `array<array<int>>`。
 - 指定长度创建：`new array<T>(16)`，也可以写 `new array<T>(length = 16)`。下标、`.Length`、`for ... in` 同 C#。
 - 新数组的元素一开始是全零，所以只有全零就是合法值的元素类型能这样创建（ADR-0023）：可空类型（`array<Enemy?>`）、数字、`bool`、`char`、有值为 0 的 case 的简单 enum 和 flags enum（ADR-0024）、第一个 case 不带数据的 `struct enum`（ADR-0024）、全零合法的 struct（C# 的 `Vector3`、`RaycastHit`，`init` 只存参数的 Nyxel struct，见“全零的值”）和 C# 的 enum。
@@ -314,7 +342,7 @@ class Shooter : Behaviour {
   grid[x, y] = Tile.Wall
   for x in 0..<grid.GetLength(0) { ... }
   ```
-  - 最多三维。`array2d`、`array3d` 也是关键字。`GetLength`、`Length` 等成员同 .NET。
+  - 最多三维。`array2d`、`array3d` 和 `array` 一样只在写类型时是关键字。`GetLength`、`Length` 等成员同 .NET。
   - C# 的 `T[,]`、`new T[w, h]` 是编译错误，诊断给出 `array2d<T>` 的写法。
   - 多个下标 `a[i, j]` 也用于 C# 有多个参数的索引器（`Matrix4x4[row, column]`）。
 - 待定：带元素创建多维数组（C# 的 `new int[,] { { 1, 2 }, { 3, 4 } }`）。
@@ -809,7 +837,7 @@ class Slime : Enemy {
 }
 ```
 
-- 重写的参数列表照抄基类的（ADR-0052）：参数名一样，默认值也写得一样，基类没有默认值的不能加；`out` / `ref` / `in` 也一样。所以同一个函数经哪种类型的变量调用，带名字的实参、省略的实参都一样。实现接口的函数照抄接口的。
+- 重写的参数列表照抄基类的（ADR-0052）：参数名一样，默认值也写得一样，基类没有默认值的不能加；`out` / `ref` / `in` 也一样。所以同一个函数经哪种类型的变量调用，带名字的实参、省略的实参都一样。实现接口的函数照抄接口的。名字是 Nyxel 的关键字时写 `@match`（见“关键字当名字”）。
 - 泛型函数的重写和实现照抄类型参数（ADR-0053）：个数、名字、约束都一样，`public override func Pick<T: IComparable<T>>(self, a: T, b: T) -> T`。泛型基类的成员按类型实参代进去照抄：`class Scores : Store<int>` 重写 `Best(self) -> T` 写 `Best(self) -> int`。
 - 类型和基类的完全一样，`?` 也算；只有返回类型可以去掉最外层引用类型的 `?`（重写的承诺得更多；`int?` 是另一个 .NET 类型，不行），属性没有 `set` 时同样。经子类调用按子类写的类型：`slime.ToString()` 是 `string`，经 `object` 调用是 `string?`。返回类型不能换成子类。
 - 可见性和基类一致（ADR-0015）：基类是 `protected virtual` 就写 `protected override`。
@@ -1919,4 +1947,4 @@ match self.state {
 
 大的主题都讨论过了。剩下的细节记在各节末尾的“待定”里，写 samples 或实现时遇到再逐个讨论。还没定的写法一律是编译错误：以后放开不会让已有代码失效。诊断见 design/diagnostics.md。
 
-不属于任何一节的：特性（C# 的 `[Serializable]`、`[Obsolete]`）还没讨论过，roadmap 记在 M3；取类型对象和成员名字（C# 的 `typeof(T)`、`nameof(x)`）和它一起讨论（ADR-0042）。
+不属于任何一节的：特性（C# 的 `[Serializable]`、`[Obsolete]`）用方括号写在声明或参数的前面（ADR-0058），别的细节还没讨论，roadmap 记在 M3，在那之前写了是编译错误；取类型对象和成员名字（C# 的 `typeof(T)`、`nameof(x)`）和它一起讨论（ADR-0042）。

@@ -82,5 +82,6 @@
 | [0055](decisions/0055-narrowed-structs-in-boxes.md) | 接口、`object` 的变量用 `is` 收窄成 struct 以后：声明的类型有的成员照旧在原来的对象上用，转回接口还是原来的对象，只有需要这个 struct 的值时才复制；改 struct 自己的字段是错误 |
 | [0056](decisions/0056-self-before-fields-are-set.md) | `init` 里字段全部赋值之前：读还没赋值的字段、调用本类自己的函数是错误；用基类的成员可以；class 可以把 `self` 交给别人或在 lambda 里用，struct 不行（交出去的是副本） |
 | [0057](decisions/0057-all-zero-values.md) | 全零的值：struct 的全零合不合法由编译器看字段和 `init` 推断，合法的能直接建数组；`FirstOrDefault()` 这类 .NET 函数会给出不合法的全零值时是错误；`TryGetValue` 返回 `false` 时不能读 `out` 的值；`KeyValuePair` 这类按里面装的类型算 |
+| [0058](decisions/0058-keywords-as-names.md) | 关键字当名字：`event`、`property`、`extension` 只在声明开头、`array` 只在写类型时是关键字；别人起的名字是别的关键字时写 `@match`，自己起的名字不能是关键字；特性用方括号写在声明前面（细节留到 M3） |
 
 新建决策：`./tools/new-adr.ps1 <slug>`。

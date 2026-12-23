@@ -11,15 +11,12 @@ public static class SyntaxFacts
         ["var"] = SyntaxKind.VarKeyword,
         ["func"] = SyntaxKind.FuncKeyword,
         ["init"] = SyntaxKind.InitKeyword,
-        ["property"] = SyntaxKind.PropertyKeyword,
-        ["event"] = SyntaxKind.EventKeyword,
         ["operator"] = SyntaxKind.OperatorKeyword,
         ["class"] = SyntaxKind.ClassKeyword,
         ["struct"] = SyntaxKind.StructKeyword,
         ["interface"] = SyntaxKind.InterfaceKeyword,
         ["enum"] = SyntaxKind.EnumKeyword,
         ["case"] = SyntaxKind.CaseKeyword,
-        ["extension"] = SyntaxKind.ExtensionKeyword,
         ["namespace"] = SyntaxKind.NamespaceKeyword,
         ["import"] = SyntaxKind.ImportKeyword,
         ["public"] = SyntaxKind.PublicKeyword,
@@ -81,17 +78,31 @@ public static class SyntaxFacts
         ["char"] = SyntaxKind.CharKeyword,
         ["string"] = SyntaxKind.StringKeyword,
         ["object"] = SyntaxKind.ObjectKeyword,
+    }.ToFrozenDictionary();
+
+    /// <summary>
+    /// Words with a token kind of their own that are keywords only in one place, and names everywhere else (ADR-0058),
+    /// as .NET and engines use them for parameters (<c>_Input(event)</c>, <c>CopyTo(array, index)</c>). The first three
+    /// start a declaration, where the parser reads them as keywords; the lexer turns <c>array</c> into one before
+    /// <c>&lt;</c>.
+    /// </summary>
+    private static readonly FrozenDictionary<string, SyntaxKind> ContextualKeywords = new Dictionary<string, SyntaxKind>
+    {
+        ["property"] = SyntaxKind.PropertyKeyword,
+        ["event"] = SyntaxKind.EventKeyword,
+        ["extension"] = SyntaxKind.ExtensionKeyword,
         ["array"] = SyntaxKind.ArrayKeyword,
         ["array2d"] = SyntaxKind.Array2DKeyword,
         ["array3d"] = SyntaxKind.Array3DKeyword,
     }.ToFrozenDictionary();
 
     private static readonly FrozenDictionary<SyntaxKind, string> KeywordTexts =
-        Keywords.ToFrozenDictionary(pair => pair.Value, pair => pair.Key);
+        Keywords.Concat(ContextualKeywords).ToFrozenDictionary(pair => pair.Value, pair => pair.Key);
 
     /// <summary>
-    /// Words that are keywords only in one position (property accessors, just before <c>enum</c>, after the
-    /// namespace of an import, between <c>await</c> and <c>{</c>) and identifiers everywhere else.
+    /// More words that are keywords only in one position (property accessors, just before <c>enum</c>, after the
+    /// namespace of an import, between <c>await</c> and <c>{</c>) and identifiers everywhere else; their tokens stay
+    /// identifiers.
     /// </summary>
     public const string GetContextualKeyword = "get";
 
@@ -108,9 +119,23 @@ public static class SyntaxFacts
     public static SyntaxKind GetKeywordKind(string text) =>
         Keywords.TryGetValue(text, out var kind) ? kind : SyntaxKind.IdentifierToken;
 
+    /// <summary>The keyword a word is in the place where it is one (<c>event</c>, <c>array</c>), otherwise an identifier.</summary>
+    public static SyntaxKind GetContextualKeywordKind(string text) =>
+        ContextualKeywords.TryGetValue(text, out var kind) ? kind : SyntaxKind.IdentifierToken;
+
+    /// <summary>The reserved words: keywords everywhere, names only when written with <c>@</c>.</summary>
     public static IEnumerable<string> GetKeywordTexts() => Keywords.Keys;
 
+    /// <summary>The words that <see cref="GetContextualKeywordKind"/> knows.</summary>
+    public static IEnumerable<string> GetContextualKeywordTexts() => ContextualKeywords.Keys;
+
     public static bool IsKeyword(SyntaxKind kind) => KeywordTexts.ContainsKey(kind);
+
+    /// <summary>Whether a name can only be written with <c>@</c> (ADR-0058): a reserved word, or <c>_</c>.</summary>
+    public static bool NeedsEscape(string name) => name == "_" || Keywords.ContainsKey(name);
+
+    /// <summary>A name as Nyxel code writes it: <c>@match</c> for a parameter that .NET calls <c>match</c>.</summary>
+    public static string EscapeName(string name) => NeedsEscape(name) ? "@" + name : name;
 
     public static bool IsPredefinedType(SyntaxKind kind) =>
         kind is >= SyntaxKind.BoolKeyword and <= SyntaxKind.ObjectKeyword;

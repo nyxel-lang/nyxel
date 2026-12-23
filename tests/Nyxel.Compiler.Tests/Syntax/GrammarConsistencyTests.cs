@@ -68,13 +68,14 @@ public partial class GrammarConsistencyTests
     public void EveryKeywordIsHighlighted()
     {
         var words = GrammarWords();
-        Assert.All(SyntaxFacts.GetKeywordTexts(), keyword => Assert.Contains(keyword, words));
+        Assert.All(SyntaxFacts.GetKeywordTexts().Concat(SyntaxFacts.GetContextualKeywordTexts()), keyword => Assert.Contains(keyword, words));
     }
 
     [Fact]
     public void EveryHighlightedWordIsAKeyword()
     {
         var keywords = SyntaxFacts.GetKeywordTexts()
+            .Concat(SyntaxFacts.GetContextualKeywordTexts())
             .Append(SyntaxFacts.GetContextualKeyword)
             .Append(SyntaxFacts.SetContextualKeyword)
             .Append(SyntaxFacts.UnderContextualKeyword)

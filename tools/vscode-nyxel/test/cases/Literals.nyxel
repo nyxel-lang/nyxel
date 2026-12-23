@@ -70,6 +70,22 @@ class Literals {
     }
 }
 
+/// Keywords in one place, names in others (ADR-0058); '@' before a name that is a keyword.
+class Names : Node {
+    public static property event: int { get = 1 }
+    public event property(extension: int)
+
+    public override func _Input(self, event: InputEvent, property: string) {
+        event.Accept()
+        let array: array<int> = new array<int>(3)
+        array[0] = property.Length + array.Length
+        settings.@match = curve.AddPoint(array[0], @out = event)
+    }
+}
+
+extension array<int> {
+}
+
 /// class enum（ADR-0039）：递归的 case 要放在堆上。
 class enum Tree {
     case Leaf(Value: int)

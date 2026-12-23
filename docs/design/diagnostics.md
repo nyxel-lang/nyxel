@@ -135,6 +135,10 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX1239` | 局部变量没写初始值（ADR-0042：局部变量在声明的地方给值；字段可以留给 `init`）。这一行另有错误时只报那个错误 | `let label: string` 之后各分支赋值，写成 `let label = if c then "a" else "b"` |
 | `NYX1240` | `init` 上写了 `public`（ADR-0042：`init` 默认公开，只写 `private init`、`protected init`） | `public init() { }` 写成 `init() { }` |
 | `NYX1242` | 语句形式的 `if` 写了 `then`（ADR-0043：`then` 只用在当值用的 `if`，语句的 `{` 已经标出条件结束）；`then` 跳过后照语句读 | `if c then { ... }` 写成 `if c { ... }` |
+| `NYX1243` | 关键字当成了名字（ADR-0058）。自己起的名字要换一个；别的代码里的名字（`.` 后面、命名实参、照抄的参数名）写 `@`。一个名字只在起名的地方报，后面用它的地方不再报；类型叫 `array` 也报这个 | `let match = ...` 写成 `let found = ...`；`FindIndex(match = f)` 写成 `FindIndex(@match = f)` |
+| `NYX1244` | 自己起的名字带了 `@`（ADR-0058 决策 3） | `let @match = ...` 写成 `let found = ...` |
+| `NYX1245` | `@` 后面的词本来就能当名字（ADR-0058 决策 3） | `@event`、`@hp` 去掉 `@` |
+| `NYX1246` | 写了特性，编译器还不支持（roadmap M3）；写成 `@Export` 的提示以后用方括号（ADR-0058 决策 4） | `[Export]`、`@Export` |
 
 ### 其他语言的写法
 
@@ -349,6 +353,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2157` | struct 的 `init` 里字段还没全部赋值，就把 `self` 当值用（ADR-0056）：得到的是副本，以后赋的值不在里面。调用扩展函数也算 | `all.Add(self)` 写在 `self.Name = name` 前面 |
 | `NYX2158` | .NET 的函数、属性没有东西可给时给出全零的值，而那个类型的全零不合法（ADR-0057 决策 2）；交给 lambda 参数的也算。消息说明为什么不合法、怎么改 | `slots.GetValueOrDefault(7)`（`Slot` 有 `string` 字段）写成 `slots.GetValueOrDefault(7, empty)` |
 | `NYX2159` | `new` 一个 C# 的 struct 得到全零，而它里面存着全零不合法的类型（ADR-0057 决策 4） | `new KeyValuePair<int, Enemy>()` 写成 `new KeyValuePair<int, Enemy>(1, enemy)` |
+| `NYX2160` | 函数、属性或函数的参数名字带了 `@`，但它没有重写或实现什么（ADR-0058 决策 3）：名字是自己起的 | `func Count(self, @match: int)` 换个参数名 |
 
 ## 不在语法阶段报的
 

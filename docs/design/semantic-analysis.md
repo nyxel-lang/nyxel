@@ -367,6 +367,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
   - 接口（`CheckInterfacesImplemented`）：冒号后面的接口和它们继承的，去掉基类已经实现的；每个 abstract 的实例函数和属性在类型和基类型里找同名的实现，要公开、不是静态的，写法同上，struct 的 `var self` 只对接口里的 `var self`（ADR-0052 决策 5）。没有 NYX2128，写错 NYX2129（自己的成员报在写错的地方，基类的报在冒号后面的接口上）。找到的记在 `Implementations`。.NET 接口有事件、静态抽象成员、索引器的报 NYX2001。
   - 同名（`CheckNameAgainstBaseTypes`）：不是重写、不是接口实现的成员，基类型（接口是它继承的接口）里有看得见的同名成员就报：同种的可重写成员 NYX2126（给出 `override` 的写法），其余 NYX2125。
   - 不是 abstract 的类：基类型的 abstract 成员每个都要在下面某一层被重写（`OverriddenBelow` 沿 `OverriddenMethod` 往上比定义），没有 NYX2127。类自己有同名成员时不报，那个成员的错已经报了。
+- **带 `@` 的名字**（ADR-0058）：不是 `override` 的函数、属性，名字或参数名带 `@` 时，要实现了某个接口的成员（`CheckEscapedNames`，NYX2160）。基类的函数可以替子类的接口实现，所以等全部类型查完再看。照抄得对不对由上面两条管。诊断里建议的签名用 `SyntaxFacts.EscapeName` 写名字，能直接抄。
 - **默认值**（ADR-0052 决策 1）在第 5 遍之后比（`Declarer.CheckDefaultValues`，由 `NyxelCompilation.Bind` 调）：要绑定出来才知道值。重写和实现的每个参数，和对方的比有没有默认值、值是否相等（常量；`null` 和 struct 的全零都算 null，同 .NET 元数据存的）。不同报 NYX2123 / 2129。
 - **函数体**：abstract 和接口的函数没有体，不绑定（默认值照绑）。
   - `super.Name`（`BindSuper`）：只能在 `.` 前面，在有 `self` 的函数和 `init` 里；绑成类型是基类型的 `BoundSuper`，之后同普通的接收者，成员按基类型查。abstract 的成员报 NYX2139。

@@ -246,6 +246,10 @@ internal sealed partial class Parser
         {
             return new IdentifierNameSyntax(NextToken());
         }
+        if (IsKeywordAsNameAhead(NameUse.Reference))
+        {
+            return new IdentifierNameSyntax(NextKeywordAsName(NameUse.Reference));
+        }
         ReportExpected("a member name");
         return new IdentifierNameSyntax(Missing(SyntaxKind.IdentifierToken));
     }
@@ -258,6 +262,10 @@ internal sealed partial class Parser
         {
             ReportExpected("an expression");
             return MissingExpression();
+        }
+        if (IsKeywordAsValueAhead())
+        {
+            return new IdentifierNameSyntax(NextKeywordAsName(NameUse.Value));
         }
         switch (Current.Kind)
         {
@@ -403,7 +411,7 @@ internal sealed partial class Parser
     {
         var open = NextToken();
         _bracketDepth++;
-        var arguments = ParseSeparatedList(SyntaxKind.CloseParenToken, _ => new ArgumentSyntax(TryParseNameEquals(), null, ParseExpression()));
+        var arguments = ParseSeparatedList(SyntaxKind.CloseParenToken, _ => new ArgumentSyntax(TryParseNameEquals(NameUse.Declared), null, ParseExpression()));
         var close = Expect(SyntaxKind.CloseParenToken);
         _bracketDepth--;
         var tuple = new TupleExpressionSyntax(open, arguments, close);
@@ -558,7 +566,7 @@ internal sealed partial class Parser
         _bracketDepth++;
         var members = ParseSeparatedList(SyntaxKind.CloseParenToken, _ =>
         {
-            var nameEquals = TryParseNameEquals();
+            var nameEquals = TryParseNameEquals(NameUse.Reference);
             if (nameEquals is null)
             {
                 Report(DiagnosticDescriptors.WithMemberName, Current.Span);
@@ -601,7 +609,7 @@ internal sealed partial class Parser
     /// <summary><c>value</c>, <c>name = value</c>, <c>out let x</c>, <c>out _</c>, <c>ref self.velocity</c>.</summary>
     private ArgumentSyntax ParseArgument()
     {
-        var nameEquals = TryParseNameEquals();
+        var nameEquals = TryParseNameEquals(NameUse.Reference);
         var refKind = Current.Kind is SyntaxKind.OutKeyword or SyntaxKind.RefKeyword ? NextToken() : null;
         ExpressionSyntax expression;
         if (refKind?.Kind == SyntaxKind.OutKeyword && Current.Kind is SyntaxKind.LetKeyword or SyntaxKind.VarKeyword)
@@ -622,9 +630,18 @@ internal sealed partial class Parser
     }
 
     /// <summary>The <c>name =</c> of a named argument or tuple element; C#'s <c>name:</c> is reported and taken.</summary>
-    private NameEqualsSyntax? TryParseNameEquals()
+    private NameEqualsSyntax? TryParseNameEquals(NameUse use)
     {
-        if (Current.Kind != SyntaxKind.IdentifierToken || Peek(1).Kind is not (SyntaxKind.EqualsToken or SyntaxKind.ColonToken))
+        if (Peek(1).Kind is not (SyntaxKind.EqualsToken or SyntaxKind.ColonToken))
+        {
+            return null;
+        }
+        if (SyntaxFacts.IsKeyword(Current.Kind))
+        {
+            // 'FindIndex(match = f)': no value starts with a keyword and one of these.
+            return new NameEqualsSyntax(new IdentifierNameSyntax(NextKeywordAsName(use)), NextToken());
+        }
+        if (Current.Kind != SyntaxKind.IdentifierToken)
         {
             return null;
         }
@@ -632,7 +649,7 @@ internal sealed partial class Parser
         {
             Report(DiagnosticDescriptors.NamedArgumentColon, Peek(1).Span, Current.Text);
         }
-        var name = new IdentifierNameSyntax(NextToken());
+        var name = new IdentifierNameSyntax(NextIdentifier(use));
         return new NameEqualsSyntax(name, NextToken());
     }
 
@@ -815,7 +832,7 @@ internal sealed partial class Parser
         {
             type = new PredefinedTypeSyntax(NextToken());
         }
-        else if (SyntaxFacts.IsArrayKeyword(Current.Kind))
+        else if (SyntaxFacts.IsArrayKeyword(Current.Kind) || AtArrayWithoutElementType)
         {
             type = ParseArrayType();
         }
@@ -883,7 +900,7 @@ internal sealed partial class Parser
     /// <summary><c>array&lt;T&gt;</c> (ADR-0020), <c>array2d&lt;T&gt;</c>, <c>array3d&lt;T&gt;</c> (ADR-0022).</summary>
     private ArrayTypeSyntax ParseArrayType()
     {
-        var arrayKeyword = NextToken();
+        var arrayKeyword = NextKeyword(SyntaxFacts.GetContextualKeywordKind(Current.Text));
         var lessThan = Expect(SyntaxKind.LessThanToken);
         var elementType = ParseType();
         var greaterThan = Expect(SyntaxKind.GreaterThanToken);
@@ -933,9 +950,9 @@ internal sealed partial class Parser
     private TupleElementSyntax ParseTupleElement(out bool unnamed)
     {
         unnamed = false;
-        if (Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.ColonToken)
+        if (Peek(1).Kind == SyntaxKind.ColonToken && (Current.Kind == SyntaxKind.IdentifierToken || IsKeywordAsNameAhead(NameUse.Declared)))
         {
-            var identifier = NextToken();
+            var identifier = ExpectIdentifier();
             var colon = NextToken();
             return new TupleElementSyntax(identifier, colon, ParseType());
         }
