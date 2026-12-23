@@ -125,7 +125,7 @@ Symbol（Name、Kind、ContainingSymbol、Accessibility、Locations）
   - 被 lambda 捕获的 `var` 局部变量不收窄（ADR-0042）：lambda 可能在检查和使用之间把它改掉。绑定函数体之前先在语法树上扫一遍，记下被 lambda 读或写的 `var`（按名字找就行，一个函数里一个名字只指一个变量，ADR-0036），收窄和赋值后收窄都跳过它们；报 NYX2057 / NYX2058 时说明它被 lambda 捕获了，建议先存进 `let`。
   - 收窄来自 `is`、`!= null`、`?? return` / `?? throw`、提前 `return` 的 `if`。分支汇合时只保留两边都成立的收窄；循环体里赋过值的变量，在循环开头就不算收窄。
 - **在绑定树上另走一遍**：
-  - 确定赋值：`let` 字段在每个 `init` 里都赋过值（ADR-0006、ADR-0027）。局部变量不需要：它们必须在声明处给初始值（ADR-0042，Parser 报 NYX1239）。
+  - 确定赋值：没有初始值的字段在每个 `init` 里都赋过值（ADR-0008、ADR-0027），赋完之前马上执行的代码不用还没有值的字段（ADR-0056）；见“init 里字段的赋值”。局部变量不需要：它们必须在声明处给初始值（ADR-0042，Parser 报 NYX1239）。
   - 可达性：有返回值的函数每条路径都 `return`（ADR-0007），`eval` 块每条路径都 `give` 或 `throw`（ADR-0025）。
 
 ## 前几轮留下的检查放在哪一遍
@@ -198,9 +198,9 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 第一条线已经打通（2026-10-31）：tests/…/Programs/ 的五个程序编译、运行、输出正确，异常堆栈指向 .nyxel 的行。代码：
 
 - `Symbols/`：`Symbol` 和各种类型、成员；`SymbolTable` 包装 Roslyn 读出的元数据，管数组类型；源码符号在 `SourceSymbols.cs`；`SymbolDisplay` 用 Nyxel 的写法显示名字。
-- `Binding/`：`Declarer`（第 1 到 4 遍）、`ImportScope`、`MethodBinder`（第 5 遍，按语句、表达式、调用分文件）、`Conversions`、`FlowAnalysis`、绑定树的节点和打印。
+- `Binding/`：`Declarer`（第 1 到 4 遍）、`ImportScope`、`MethodBinder`（第 5 遍，按语句、表达式、调用分文件）、`Conversions`、`FlowAnalysis`、`InitAnalysis`、绑定树的节点和打印。
 - `NyxelCompilation`：`Create`、`GetDiagnostics`、`EmitCSharp`、`Emit`。
-- 语义诊断 NYX2001 到 NYX2151（diagnostics.md“语义”）。
+- 语义诊断 NYX2001 到 NYX2157（diagnostics.md“语义”）。
 - 测试：`BinderTests`、`SemanticErrorTests`、`NullSafetyTests`、`PropertyAndStructTests`、`EnumAndConstantTests`、`DataEnumTests`、`MatchTests`、`LambdaTests`、`GenericTests`、`OverloadResolutionTests`（30 个调用和 Roslyn 对照，`LambdaTests` 另有 16 个带 lambda 的，`GenericTests` 另有 48 个调用泛型函数的，`ExtensionTests` 另有 30 个调用扩展的，比较选中的函数和类型实参）、`InheritanceTests`、`GenericDeclarationTests`、`ExtensionDeclarationTests`、`ProgramTests`。
 
 ### 空值和收窄（2026-11-06）
@@ -233,7 +233,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 
 - **属性**：`SourcePropertySymbol` 带着两个访问器，访问器是 `MethodKind` 为 `PropertyGet` / `PropertySet` 的 `SourceMethodSymbol`（语法是 `AccessorDeclarationSyntax`，名字取属性名，消息里好认）；`set(v)` 的新值是它唯一的参数，同名检查和别的参数一样。
   - 第 4 遍（`Declarer.DeclareProperty`）查 NYX2070 到 2076：访问器有的带体有的不带、计算属性写了初始值、没有 `get`、重复的 `get` / `set`、`set` 的参数、访问器上的可见性（同 C#）。
-  - 自动属性的值同字段：没有初始值时按字段的规则报 NYX2049 / 2050（`FlowAnalysis.MembersNotSetOnEveryPath` 把 `self.P = ...` 也算进去）；只有 `get` 的在本类型的 `init` 里经 `self.` 能赋值，别处报 NYX2029。
+  - 自动属性的值同字段：没有初始值时按字段的规则报 NYX2049 / 2050（`InitAnalysis` 把 `self.P = ...` 也算进去）；只有 `get` 的在本类型的 `init` 里经 `self.` 能赋值，别处报 NYX2029。
   - 访问器上窄一些的可见性：`PropertySymbol.GetterAccessibility` / `SetterAccessibility`，读的时候和赋值的时候分别查（`IsAccessibleHere`），用不了时报 NYX2030 / 2029。元数据的属性照旧只看 public / protected 的访问器。
   - 计算属性的访问器在第 5 遍和函数一样绑定（`NyxelCompilation.MethodsWithBodies`），getter 要每条路径都 `return`；自动属性的初始值和字段的一起绑定（`BoundProgram.Initializers` 按符号存）。
 - **struct**：第 1 遍和 class 一起声明。第 4 遍查 `protected`（NYX2077）、class 的 `var self`（NYX2078）、struct 直接或经别的 struct 包含自己（NYX2079，`S?` 也算）。`new S()` 只对 C# 的 struct 是全零；Nyxel 的 struct 声明了带参数的 `init` 就要经过它，没有不带参数的重载时报 NYX2013。
@@ -428,10 +428,23 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - **没写 `new`**：`Point.FromPolar(...)` 和类型里不带接收者的 `FromPolar(...)` 找不到成员时，看有没有这个名字的命名 init（含基类的），有就报 NYX2153。
 - **`new` 和可见性**（`CheckCreatable`）：`private init` 只有类型自己能 `new`，`protected init` 也是：子类用 `init super(...)` 构造基类部分，C# 不让子类拿 protected 的构造函数 `new` 一个完整的值（CS0122）。命名的、不带名字的都按这条。`init super...` 照旧按 `CheckAccessible`，protected 的子类能用。
 - **`init self(...)`、`init self.名字(...)`**（`BindInitStatement`）：同 `init super`，只能是第一句（NYX2136）、实参里不能用 `self` 和 `super`（NYX2137）；在本类型的不带名字的 init 或这个名字的命名 init 里决议，class 和 struct 都能写。找不到报 NYX2152（类型的 init 都有名字时给出 `init self.名字(...)`）。`init super.名字(...)` 在基类型的命名 init 里找，只有更上层的基类有时说明不继承。绑成 `BoundInitCall`，`IsDelegation` 区分 `self` 和 `super`。
-- **委托了的 init**：不再调用基类的 init（`CheckBaseInit` 看到 `init` 语句就不查），确定赋值也不查（`CheckFlow`）：字段由被委托的 init 赋值。之后照样能给 `let` 字段赋值，同 C#。
+- **委托了的 init**：不再调用基类的 init（`CheckBaseInit` 看到 `init` 语句就不查），字段的赋值也不查（`InitAnalysis.Check`）：字段由被委托的 init 赋值。之后照样能给 `let` 字段赋值，同 C#。
 - **成环**（`CheckInitCycles`，绑完所有函数体以后）：沿 `init self` 走，回到自己的 init 报 NYX2154，圈上每个 init 各报一次，消息列出这一圈；自己调自己也算。只是走进别的圈的不报。同 C# 的 CS0516、CS0768。
 - **降级**见 lowering.md“命名 init”。
 - 测试：`InitTests`（声明、创建、`init self`、`init super.名字`、消息，另有一个测试让 C# 代码调用编出的程序集里的命名 init）；新程序 Programs/NamedInits.nyxel。
+
+### init 里字段的赋值（2026-12-22，ADR-0008、ADR-0044、ADR-0056）
+
+`InitAnalysis.Check`，绑完一个 `init` 的函数体以后调用。按执行顺序走一遍绑定树，带着“到这里赋过值的成员”的集合，一趟查两件事：每条路径都给没有初始值的字段和自动属性赋过值（NYX2050），赋完之前怎么用 `self`（NYX2155 到 NYX2157）。
+
+- **集合怎么变**：Nyxel 的赋值是语句，表达式不会改变集合，所以 `Run`（语句）返回执行完以后的集合，走不到结尾时是 null；`Visit`（表达式）只查不改。`if`、`match` 的分支取交集；循环体可能一次都不执行，循环之后用进入时的集合。`return`（含 `x ?? return`、`match` 分支里的）记下那一刻的集合，和函数体结尾的一起查 NYX2050。
+- **`self.名字`**：字段、自动属性看在不在集合里；别的函数、属性、索引器看是不是本类声明的（`ContainingType`），继承来的不查。本类重写的函数，绑定得到的就是本类的那个。`self as 本类型` 是恒等转换，当 `self` 看。
+- **单独的 `self`**：class 不查，struct 报 NYX2157。扩展函数、扩展属性的接收者是一个普通的值，也落在这里。
+- **lambda**：用创建它时的集合走函数体，里面赋的值不带出来；调用自己的函数不查（`_inLambda`）。struct 的 lambda 不能用 `self`（NYX2108）。
+- **一个原因只报一次**：`init` 从头到尾没赋过值的成员只报 NYX2050，不参与后面的检查，字段名拼错时也就不会在每个 `self.Run()` 上再报；同一个成员的 NYX2155 只报最先的一处。
+- `init super(...)`、`init self(...)` 的实参不走：里面用 `self` 已经报了 NYX2137。
+- 事件（还没做）：没人订阅的事件不是没赋值的字段，`self.Died += ...` 不用等；`emit self.Died()` 会马上执行别人的代码，但那是交出去的 `self`，同样不查。
+- 测试：`InitOrderTests`；新程序 Programs/InitOrder.nyxel（赋完之前能写的几种，和基类的 `init` 调用重写的函数时看到的值）。
 
 ## 已知限制
 
@@ -464,6 +477,7 @@ roadmap 上 M2 的验收是 hello world 和几个算法小程序能跑、断点�
 - `async` lambda、`async func(...)` 类型、带 `ref` / `out` 参数的函数类型、lambda 参数上的 `ref` 和默认值报 NYX2001。enum 的函数、struct 的 `var self` 函数当值也报 NYX2001。
 - lambda 用到 `Span<T>` 这类 ref struct 的局部变量：C# 不允许（CS8175），还没有 Nyxel 自己的检查，按 NYX2053 内部错误出来。
 - 接口、`object` 的变量收窄成 C# 的 struct 以后（ADR-0055），它没标 `readonly` 的方法和接口的函数对不上时（默认值不同；接口是经协变转换来的，返回类型不同），当作 struct 自己的方法：不用返回值报 NYX2080，用了返回值就在副本上调用（ADR-0032 决策 3）。
+- `init` 里交出去的 `self` 在构造期间就被用到、基类的 `init` 调用子类重写的函数，仍会读到没赋值的字段，不报（ADR-0056 后果）。
 - C# 的 `[NotNullWhen]` 这类特性不读：`if string.IsNullOrEmpty(s) { return }` 之后 `s` 仍是 `string?`。收窄只来自 ADR 列的几种写法。
 - 带数据的 enum 里，case 名和它自己的数据项同名（`case Score(Score: int)`）、和 union 的成员同名（`Value`、`HasValue`、`TryGetValue`），或者 enum 自己的成员叫这些名字时，生成的 C# 编不过（C# 的成员不能和所在类型同名），按 NYX2053 内部错误出来。要么改名规则，要么补一条 Nyxel 自己的检查，碰到再定。
 - 公开的成员用了 `internal` 的类型（`public func F(e: Element)`，`Element` 没写 `public`）还没有检查，到 Roslyn 报 CS0051，按 NYX2053 内部错误出来。

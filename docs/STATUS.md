@@ -9,22 +9,22 @@
 - 命名 init 做完了（2026-12-02）：`init FromPolar(...)`、`new Point.FromPolar(...)`、`init self(...)`、`init self.名字(...)`、`init super.名字(...)`，C# 那边是带标记参数的构造函数加同名静态方法（lowering.md“命名 init”）。没有新的讨论，规则都在 ADR-0008、ADR-0013、ADR-0027。顺带补上：`new` 一个 `protected init` 只有类型自己能写（同 C#），`init self` 成环报错。
 - 整体 review 了一遍语言方案（2026-12-22）：修了名字是 C# 上下文关键字时的内部错误，改正了 language-reference 的几处说法和例子；要讨论的几条在下面“待决定”。
 - 接口、`object` 的变量收窄成 struct 以后，声明的类型有的函数照旧作用在原来的对象上，改 struct 自己的字段报 NYX2080（2026-12-22，ADR-0055）。原来 `if c is Cooldown { c.Tick() }` 的改动会悄悄丢掉。
+- `init` 里字段全部赋值之前，读还没赋值的字段、调用本类自己的函数是错误，class 可以把 `self` 交出去，struct 不行（2026-12-22，ADR-0056，NYX2155 到 NYX2157）。
 - 上次整理合并：2026-12-03，main 上 22e589f 到 1a54747（ADR-0052 继承和接口、ADR-0053 泛型、ADR-0054 扩展、命名 init）。
-- 最近一次全绿：2026-12-22，build.cmd `--test` 的各项分开并行跑的，11 + 1976 个测试，高亮快照 19 项，格式检查通过。
+- 最近一次全绿：2026-12-22，build.cmd `--test` 的各项分开并行跑的，11 + 2034 个测试，高亮快照 19 项，格式检查通过。
 
 ## 下一步
 
 1. 照原计划：`try`、`using`、`eval`（含 `give` 分支）、`with`（`new X.名字(...) with (...)` 要另想降级：命名 init 在 C# 那边是静态方法，不能接对象初始化器）、当值用的 `if` → 运算符（含 struct 的 `==`，ADR-0030；C# 定义的运算符，samples/Common/VectorExtensions.nyxel 只差 `Vector3` 的 `-`；扩展里的运算符）、索引器、事件 → 协程。
 2. 补 Nyxel 自己的检查，免得漏到 Roslyn 按内部错误报出：公开成员用了 `internal` 的类型（CS0051）、带数据 enum 的名字和生成的 C# 成员撞名、lambda 用到 ref struct 的局部变量、成员和所在类型同名（CS0542，见待决定）（semantic-analysis.md“已知限制”）。
 3. 让 samples/ 能完整地绑定：给假想的 `Engine` API 写一个只有签名的 C# 桩程序集。
-4. 警告：命名、文档注释、多余的 null 检查、名字顺序反了的解构和取 case 数据（roadmap M2）。
+4. 警告：命名、文档注释、多余的 null 检查、名字顺序反了的解构和取 case 数据（roadmap M2）；可以考虑在 `init` 里调用自己的 `virtual` 函数（ADR-0056 后果）。
 5. 升级 Roslyn，改用 `LanguageVersion.CSharp15`（ADR-0047）：nuget.org 上已经有 5.13.0，正式支持 C# 15（2026-12-22 用一小段 closed 加 union 的代码试过，能编过；还没拿它跑测试）。
 
 ## 待决定
 
 整体 review（2026-12-22）找出的，建议下一轮一起讨论：
 
-- `init` 里能读到还没赋值的字段：`self.label = self.weapon.Name()` 写在 `self.weapon = ...` 前面，运行时空引用，和 ADR-0009 的“`T` 一定有值”矛盾。建议：没有默认值的字段都赋值之前，`self` 只能用来赋值和读已经赋过的字段（同 Swift）；基类 `init` 调用被重写的函数时仍挡不住。
 - .NET 的参数名是 Nyxel 的关键字（`array`、`match`、`property`）：重写要照抄参数名（ADR-0052），`ICollection.CopyTo(array, index)` 因此实现不了，`FindIndex(match = ...)` 也写不出来。建议加转义写法，反引号（Swift、Kotlin）或 `@`（C#）。
 - 全零的 Nyxel struct 从 .NET 漏进来：`GetValueOrDefault(7)`、`FirstOrDefault()` 找不到时得到没经过 `init` 的值，非空字段是 null。`new array<Slot>(16)` 同样的理由已经是错误（ADR-0023），这里要不要也报。
 - flags enum 的 `mask is Layer.Ground` 是“完全等于”，读起来像“包含”。建议比整个值用 `==`，`is` 报错并提示 `HasFlag`（要改 ADR-0040 决策 2）。

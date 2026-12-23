@@ -903,6 +903,15 @@ public static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor InitCycle =
         Error("NYX2154", "'{0}' ends up calling itself through 'init self' ({1}); one of these inits has to build the value without handing it to another.");
 
+    public static readonly DiagnosticDescriptor FieldUsedBeforeSet =
+        Error("NYX2155", "'{0}' is used before this 'init' sets it; set it first.");
+
+    public static readonly DiagnosticDescriptor FunctionUsedBeforeFieldsSet =
+        Error("NYX2156", "'{0}' may use fields that have no value yet: this 'init' still has to set {1}. Use it after that, or write a 'static func' that takes the values it needs.");
+
+    public static readonly DiagnosticDescriptor StructSelfBeforeFieldsSet =
+        Error("NYX2157", "'self' can't be used as a value while this 'init' still has to set {0}: '{1}' is a struct, so this is a copy, and what is set later wouldn't be in it.");
+
     private static DiagnosticDescriptor Error(string id, string messageFormat) =>
         new(id, DiagnosticSeverity.Error, messageFormat);
 }

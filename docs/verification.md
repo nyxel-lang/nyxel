@@ -48,7 +48,7 @@
 
 要确认 C#、Roslyn、.NET 的某个行为时，写一个 .NET 10 的单文件程序跑一下：
 
-- 放在 build/tmp/<名字>/probe.cs，每个探针一个目录：同一目录放两个 .cs 时可能跑成另一个文件。
+- 放在 build/tmp/<名字>/probe.cs，每个探针一个目录：同一目录放两个 .cs 时可能跑成另一个文件。几个探针要同时跑时文件名也要不同：编译产物按文件名放在同一处，同名会互相占用。
 - 运行：`"/c/Program Files/dotnet/dotnet.exe" run build/tmp/<名字>/probe.cs`。依赖写 `#:package <包名>` 或 `#:project <路径>`。`#:package` 不写版本：仓库用中央包管理，版本从 Directory.Packages.props 取，写了版本报 NU1008。
 - 加一行 `#:property PublishAot=false`：单文件程序默认按 NativeAOT 发布，会拉 ILCompiler 包并因为它的安全公告报 NU1903（警告即错误）。
 - 要长期留着的对照（和 C# 相同的语法），写进测试项目，测试项目可以直接引用 Roslyn（见 CSharpLiteralTests）。

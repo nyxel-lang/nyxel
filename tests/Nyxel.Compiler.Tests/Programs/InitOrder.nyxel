@@ -1,0 +1,106 @@
+import System
+import System.Collections.Generic
+
+/// What an init can do with self before it has set every field (ADR-0056).
+class Timer {
+    let action: Action
+
+    init(action: Action) {
+        self.action = action
+    }
+
+    public func Fire(self) {
+        self.action()
+    }
+}
+
+class State {
+    let owner: Turret
+
+    init(owner: Turret) {
+        self.owner = owner              // only kept: the owner isn't finished yet
+    }
+
+    public func Describe(self) -> string = $"{self.owner.Name} has {self.owner.Ammo} shots"
+}
+
+class Unit {
+    public let Name: string
+    protected var log: List<string> = new List<string>()
+
+    init(name: string) {
+        self.Name = name
+        self.Setup()                    // every field of a Unit is set
+    }
+
+    protected func Note(self, text: string) {
+        self.log.Add(text)
+    }
+
+    protected virtual func Setup(self) {
+        self.Note("unit")
+    }
+}
+
+class Turret : Unit {
+    let kind: string = "turret"
+    let label: string
+    public let Timer: Timer
+    public let State: State
+    public property Ammo: int {
+        get
+        private set
+    }
+
+    init(name: string, ammo: int) {
+        init super(name = name)
+        self.Note(self.Name)            // the base part is built: its members can be used
+        self.Ammo = ammo
+        self.label = $"{self.kind} {self.Name}, {self.Ammo}"    // fields that are set, and one with an initial value
+        self.Timer = new Timer(func() { self.Shoot() })         // runs later, when everything is set
+        self.State = new State(self)
+        self.Note(self.Summary())       // now everything is set: its own functions too
+    }
+
+    func Shoot(self) {
+        self.Ammo -= 1
+    }
+
+    func Summary(self) -> string = $"{self.label}: {self.State.Describe()}"
+
+    // Runs inside Unit's init, before this init has set anything: only what has an initial value is there.
+    protected override func Setup(self) {
+        self.Note($"setup of a {self.kind}")
+    }
+
+    public func Print(self) {
+        for line in self.log {
+            Console.WriteLine(line)
+        }
+    }
+}
+
+struct Slot {
+    public let Name: string
+    public let Label: string
+
+    init(name: string, all: List<Slot>) {
+        self.Name = name
+        self.Label = self.Name.ToUpperInvariant()
+        all.Add(self)                   // the copy has every field
+    }
+}
+
+class Program {
+    static func Main() {
+        let turret = new Turret("Gate", 3)
+        turret.Timer.Fire()
+        turret.Timer.Fire()
+        turret.Print()
+        Console.WriteLine(turret.State.Describe())
+
+        let slots = new List<Slot>()
+        let slot = new Slot("potion", slots)
+        Console.WriteLine($"{slots[0].Name} {slots[0].Label}")
+    }
+}

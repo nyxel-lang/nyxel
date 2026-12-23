@@ -239,7 +239,7 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2047` | `Main` 的参数或返回类型不对（ADR-0036） | `static func Main(args: array<string>) -> int` |
 | `NYX2048` | `async func Main`（ADR-0036） |  |
 | `NYX2049` | 没有初始值的字段或自动属性，类型却没有 `init`（ADR-0013、ADR-0044）；静态的总要初始值 | 给初始值，或者写 `init` |
-| `NYX2050` | `init` 不是每条路径都给没有初始值的字段或自动属性赋了值（ADR-0044） |  |
+| `NYX2050` | `init` 不是每条路径都给没有初始值的字段或自动属性赋了值（ADR-0044）。赋值之前就用了它见 NYX2155 到 NYX2157 | 只在 `if` 的一个分支里给 `self.a` 赋值 |
 | `NYX2051` | 数组下标、创建时的长度个数和维数不一致 | `grid[1]` 写成 `grid[x, y]` |
 | `NYX2052` | 不能用 `[...]` 取元素的值 | `count[0]` |
 | `NYX2053` | 编译器内部错误：降级出的 C# 编译不过（ADR-0004 的兜底）。出现一次说明前端漏了一项检查 | 报告这个问题 |
@@ -344,6 +344,9 @@ Slime.nyxel(12,21): error NYX1103: '+' can't end a line; move it to the start of
 | `NYX2152` | 没有这个 init（ADR-0008、ADR-0027）：`new 类型.名字(...)`、`init self.名字(...)`、`init super.名字(...)` 的类型没有这个名字的 init，命名 init 不继承，只有基类有时消息说明（`new` 的还给出声明的写法），是个函数时提示去掉 `new`；或者类型的 init 都有名字，却写了 `new 类型(...)`、`init self(...)`、`init super(...)`，消息给出命名 init 的写法 | 只有 `Projectile` 有 `init Homing` 时的 `new Fireball.Homing(...)`；`struct Point` 只有 `init FromPolar` 时的 `new Point()` |
 | `NYX2153` | 命名 init 没写 `new`，当成函数调用（ADR-0008） | `Point.FromPolar(radius = 1, angle = 0)` |
 | `NYX2154` | `init self(...)` 绕了一圈回到自己（同 C# 的 CS0516、CS0768）：这些 init 谁也不构造这个值。圈上的每个 init 都在它的 `init self` 上报，消息列出这一圈 | `init() { init self.Small() }` 和 `init Small() { init self() }` |
+| `NYX2155` | `init` 里读了还没赋值的字段或自动属性，在 lambda 里读也算（ADR-0056）。一个字段只在最先用到的地方报一次；`init` 从头到尾没给它赋值的只报 NYX2050 | `self.label = self.weapon.Name` 写在 `self.weapon = weapon` 前面 |
+| `NYX2156` | `init` 里字段还没全部赋值，就调用了本类自己的函数、计算属性（ADR-0056）；struct 从 `object` 得到的函数也算。消息列出还差哪些字段，建议挪到赋值之后，或者写成 `static func` | `self.label = self.Describe()`，`label` 或别的字段还没赋值 |
+| `NYX2157` | struct 的 `init` 里字段还没全部赋值，就把 `self` 当值用（ADR-0056）：得到的是副本，以后赋的值不在里面。调用扩展函数也算 | `all.Add(self)` 写在 `self.Name = name` 前面 |
 
 ## 不在语法阶段报的
 

@@ -215,20 +215,9 @@ public sealed class NyxelCompilation
         {
             context.Report(DiagnosticDescriptors.NotAllPathsReturn, type.SyntaxTree, method.NameLocation, method.Name);
         }
-        // An init that starts with 'init self(...)' leaves the fields to the init it calls (ADR-0013).
-        if (method.MethodKind == MethodKind.Constructor && body.Statements.FirstOrDefault() is not BoundInitCall { IsDelegation: true })
+        if (method.MethodKind == MethodKind.Constructor)
         {
-            // Fields and auto properties (ADR-0044) without an initial value.
-            var unset = type.GetMembers().Where(m => m switch
-            {
-                SourceFieldSymbol field => !field.IsStatic && field.Syntax.Initializer is null,
-                SourcePropertySymbol property => property is { IsAuto: true, IsStatic: false, Syntax.Initializer: null },
-                _ => false,
-            }).ToList();
-            foreach (var member in FlowAnalysis.MembersNotSetOnEveryPath(body, unset))
-            {
-                context.Report(DiagnosticDescriptors.FieldNotSetInInit, type.SyntaxTree, method.NameLocation, member.Name);
-            }
+            InitAnalysis.Check(context, type, method, body);
         }
     }
 }

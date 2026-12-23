@@ -1056,7 +1056,7 @@ let b = new Point.FromPolar(radius = 1, angle = 0.5)
 ```
 
 - 不带名字的 `init` 最多一个，其余必须有名字。构造函数不按参数类型重载。
-- 没有默认值的字段，每个 `init` 结束前都必须赋过值（确定初始化检查）。
+- 没有默认值的字段，每个 `init` 结束前都必须赋过值（确定初始化检查）。全部赋值之前能怎么用 `self`，见“赋值之前的 self”。
 - `init` 默认公开（ADR-0040），和别的成员相反：构造函数十个里九个是公开的，自动生成的那个也公开。要藏起来写 `private init`（只给工厂函数用），只给子类用写 `protected init`（子类经 `init super(...)` 用它；`new` 一个完整的值只有类型自己能写，同 C#）。写 `public init` 是编译错误（ADR-0042）：和不写一样。`init` 里的 `self` 是正在构造的对象。
 - C# 那边：不带名字的 `init` 是构造函数，命名 `init` 是同名静态方法（`Point.FromPolar(1, 0.5)`）。
 - 没写 `init` 的类自动有一个公开的无参 `init`（ADR-0013），前提是每个字段都有初始值，否则编译错误。声明了任何 `init` 就不再自动生成。struct 同样：声明的 `init` 都要实参时，写 `new Health()` 是编译错误（C# 允许，得到全零的值）；声明了不带参数的 `init()` 就能写，执行的是它。
@@ -1094,6 +1094,43 @@ public class Fireball : Projectile {
 - 命名 init 不继承，同不带名字的 init：子类没声明 `Homing` 时，`new Fireball.Homing(...)` 是编译错误。
 - 重写的方法里调用基类方法写 `super.方法名(...)`。
 - C# 那边：`init super(...)` 是 `: base(...)`，`init self(...)` 是 `: this(...)`，`super.Update` 是 `base.Update`。命名 init 背后的构造函数对子类可见（protected），`init super.Homing(...)` 也是 `: base(...)`。
+
+### 赋值之前的 self（ADR-0056）
+
+```nyxel
+class Turret : Unit {
+    let label: string
+    let timer: Timer
+    let state: State
+
+    init(name: string) {
+        init super(name = name)
+        self.label = self.state.Title                    // 错误：state 还没赋值
+        self.label = self.Describe()                     // 错误：Describe 可能读 timer、state
+        self.label = self.Name.ToUpperInvariant()        // 能：Name 是基类的，基类部分已经构造好了
+        self.timer = new Timer(func() { self.Shoot() })  // 能：lambda 以后才执行
+        self.state = new State(self)                     // 能：State 只把它存起来
+        self.Refresh()                                   // 能：全部赋过值了
+    }
+}
+```
+
+- 对象刚创建时字段都是 0 或 null，`init` 一个一个赋值。没有初始值的字段全部赋值之前，马上执行的代码不能用到还没有值的字段：
+
+  | 赋完之前写 | |
+  |---|---|
+  | 读赋过值的字段、有初始值的字段 | 可以 |
+  | 读还没赋值的字段，在 lambda 里读也算 | 编译错误，先给它赋值 |
+  | 调用本类自己的函数、用自己的计算属性 | 编译错误，挪到赋值之后，或者写成 `static func`，把用到的值传进去 |
+  | 用从基类继承来的成员、`super.名字` | 可以 |
+  | class：把 `self` 当值用（当实参、存起来），把自己的函数当值，在 lambda 里调用自己的函数 | 可以 |
+  | struct：把 `self` 当值用 | 编译错误：交出去的是副本，永远缺后面赋的值 |
+
+- 走到这一点的每条路径都赋过值才算赋过；自动属性同字段。
+- 本类重写的函数也是本类自己的。编译器不看函数体，只用到赋过的字段的函数也要等。
+- 以 `init self(...)` 开头的 `init` 不受限制：它返回时字段都有值了。
+- class 把 `self` 交出去以后，对方在构造期间就用它的话，仍会读到 0 或 null，编译器不报。交出去的 `self` 应该只被存起来。
+- 基类的 `init` 调用了子类重写的函数时，子类的 `init` 还没开始，只有在声明处写了初始值的字段有值，编译器也不报。
 
 ### new
 

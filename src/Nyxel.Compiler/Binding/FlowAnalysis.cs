@@ -1,10 +1,8 @@
-using Nyxel.Compiler.Symbols;
-
 namespace Nyxel.Compiler.Binding;
 
 /// <summary>
-/// The checks that follow the paths through a bound body (docs/design/semantic-analysis.md, "流分析"): whether the
-/// end of a body can be reached, and which fields every path of an <c>init</c> sets.
+/// Questions about the paths through a bound body (docs/design/semantic-analysis.md, "流分析"): whether its end can
+/// be reached, and what leaves it. The fields an <c>init</c> sets are in <see cref="InitAnalysis"/>.
 /// </summary>
 internal static class FlowAnalysis
 {
@@ -48,77 +46,4 @@ internal static class FlowAnalysis
                 _ => Enumerable.Empty<BoundStatement>(),
             }),
     };
-
-    /// <summary>
-    /// The fields and auto properties of <paramref name="members"/> that some path through the init body leaves
-    /// unset, at a <c>return</c> or at its end. A member counts as set by <c>self.member = value</c>.
-    /// </summary>
-    public static IEnumerable<Symbol> MembersNotSetOnEveryPath(BoundBlock body, IReadOnlyCollection<Symbol> members)
-    {
-        var exits = new List<HashSet<Symbol>>();
-        var atEnd = Assign(body, [], exits);
-        if (atEnd is not null)
-        {
-            exits.Add(atEnd);
-        }
-        return members.Where(m => exits.Any(set => !set.Contains(m)));
-    }
-
-    // The members set when the statement finishes; null when it never finishes normally. Returns record their set.
-    private static HashSet<Symbol>? Assign(BoundStatement statement, HashSet<Symbol> before, List<HashSet<Symbol>> exits)
-    {
-        // let t = x ?? return: a way out before the statement finishes.
-        if (ValueJumps(statement).Any(j => j is BoundReturn))
-        {
-            exits.Add(before);
-        }
-        switch (statement)
-        {
-            case BoundBlock block:
-                HashSet<Symbol>? current = before;
-                foreach (var inner in block.Statements)
-                {
-                    if (current is null)
-                    {
-                        break;
-                    }
-                    current = Assign(inner, current, exits);
-                }
-                return current;
-            case BoundAssignment { Target: BoundFieldAccess { Receiver: BoundSelf, Field: var field } }:
-                return [.. before, field];
-            case BoundAssignment { Target: BoundPropertyAccess { Receiver: BoundSelf, Property: var property } }:
-                return [.. before, property];
-            case BoundIf ifStatement:
-                var then = Assign(ifStatement.Then, before, exits);
-                var @else = ifStatement.Else is { } elseStatement ? Assign(elseStatement, before, exits) : before;
-                return then is null ? @else : @else is null ? then : [.. then.Intersect(@else)];
-            case BoundWhile loop:
-                Assign(loop.Body, before, exits);
-                return loop.Condition.ConstantValue is true && !ContainsBreak(loop.Body) ? null : before;
-            case BoundForRange forRange:
-                Assign(forRange.Body, before, exits);
-                return before;
-            case BoundForEach forEach:
-                Assign(forEach.Body, before, exits);
-                return before;
-            case BoundMatchStatement match:
-                HashSet<Symbol>? afterArms = null;
-                foreach (var arm in match.Arms)
-                {
-                    if (Assign(arm.Body!, before, exits) is { } afterArm)
-                    {
-                        afterArms = afterArms is null ? afterArm : [.. afterArms.Intersect(afterArm)];
-                    }
-                }
-                return afterArms;
-            case BoundReturn:
-                exits.Add(before);
-                return null;
-            case BoundBreak or BoundContinue or BoundThrow:
-                return null;
-            default:
-                return before;
-        }
-    }
 }
